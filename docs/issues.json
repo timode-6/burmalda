@@ -1,0 +1,231 @@
+[
+  {
+    "key": "SET-01",
+    "week": 1,
+    "owner": "A",
+    "hours": 2,
+    "title": "Agree interfaces and bootstrap",
+    "rubric": [],
+    "depends": [],
+    "priority": "P0",
+    "acceptance": [
+      "Agree message, tool, executor, session and channel contracts",
+      "Merge initial build; confirm helper library rules"
+    ]
+  },
+  {
+    "key": "ENG-01",
+    "week": 1,
+    "owner": "A",
+    "hours": 7,
+    "title": "Native agent loop and LiteLLM HTTP client",
+    "rubric": [
+      "core-llm"
+    ],
+    "depends": [
+      "SET-01"
+    ],
+    "priority": "P0",
+    "acceptance": [
+      "Native tools and tool_calls with matched result IDs",
+      "Fake-model tests, limits and failure handling"
+    ]
+  },
+  {
+    "key": "PLAT-01",
+    "week": 1,
+    "owner": "B",
+    "hours": 6,
+    "title": "LiteLLM gateway and isolated shell executor",
+    "rubric": [
+      "h-gateway",
+      "core-shell",
+      "h-sandbox"
+    ],
+    "depends": [
+      "SET-01"
+    ],
+    "priority": "P0",
+    "acceptance": [
+      "Compose gateway, budget and model aliases",
+      "Docker sandbox default, no host fallback, limits and Bash/PowerShell 7 support",
+      "Prove isolation and shell behavior with tests"
+    ]
+  },
+  {
+    "key": "ENG-02",
+    "week": 2,
+    "owner": "A",
+    "hours": 6,
+    "title": "Filesystem, AGENTS.md and SKILL.md",
+    "rubric": [
+      "core-fs"
+    ],
+    "depends": [
+      "ENG-01"
+    ],
+    "priority": "P0",
+    "acceptance": [
+      "Bounded read/edit/tree with path jail and symlink tests",
+      "Scoped instructions and lazy skill loading"
+    ]
+  },
+  {
+    "key": "PLAT-02",
+    "week": 2,
+    "owner": "B",
+    "hours": 7,
+    "title": "Shared service, session store, CLI and Telegram",
+    "rubric": [
+      "core-ui",
+      "h-interfaces"
+    ],
+    "depends": [
+      "SET-01",
+      "ENG-01"
+    ],
+    "priority": "P0",
+    "acceptance": [
+      "One service and durable sessions, owner-only bot, CLI resumes same conversation",
+      "Both interfaces visibly named бурмалда"
+    ]
+  },
+  {
+    "key": "ENG-03",
+    "week": 3,
+    "owner": "A",
+    "hours": 5,
+    "title": "Context accounting and compaction",
+    "rubric": [
+      "core-context"
+    ],
+    "depends": [
+      "ENG-01"
+    ],
+    "priority": "P0",
+    "acceptance": [
+      "Estimate context before call, reserve output budget, summarize old turns through gateway",
+      "Preserve tool-call pairs and full history; test long session"
+    ]
+  },
+  {
+    "key": "ENG-04",
+    "week": 3,
+    "owner": "A",
+    "hours": 4,
+    "title": "Persistent memory and vector retrieval",
+    "rubric": [
+      "h-memory"
+    ],
+    "depends": [
+      "ENG-01",
+      "PLAT-02"
+    ],
+    "priority": "P0",
+    "acceptance": [
+      "Postgres/pgvector with embeddings through gateway",
+      "Remember, recall, forget; retrieve facts across sessions"
+    ]
+  },
+  {
+    "key": "PLAT-03",
+    "week": 3,
+    "owner": "B",
+    "hours": 7,
+    "title": "Persistent queue, reminders and observability",
+    "rubric": [
+      "h-interfaces",
+      "h-observability",
+      "f-reminders"
+    ],
+    "depends": [
+      "PLAT-02",
+      "PLAT-01"
+    ],
+    "priority": "P0",
+    "acceptance": [
+      "Shared durable task queue and reminder delivery after restart",
+      "Structured logs, traces and spend dashboard"
+    ]
+  },
+  {
+    "key": "ENG-05",
+    "week": 4,
+    "owner": "A",
+    "hours": 6,
+    "title": "MCP client and GitHub integration",
+    "rubric": [
+      "core-mcp",
+      "f-github"
+    ],
+    "depends": [
+      "ENG-01"
+    ],
+    "priority": "P0",
+    "acceptance": [
+      "Initialize, list and call tools over stdio with timeouts",
+      "Demonstrate real GitHub MCP read with controlled credentials"
+    ]
+  },
+  {
+    "key": "PLAT-04",
+    "week": 4,
+    "owner": "B",
+    "hours": 5,
+    "title": "Personal and external calendars",
+    "rubric": [
+      "f-calendar",
+      "f-ext-calendar"
+    ],
+    "depends": [
+      "PLAT-02"
+    ],
+    "priority": "P0",
+    "acceptance": [
+      "Personal calendar read/write with approval",
+      "External ICS schedule read-only"
+    ]
+  },
+  {
+    "key": "ENG-06",
+    "week": 4,
+    "owner": "A",
+    "hours": 2,
+    "title": "Web search tool",
+    "rubric": [
+      "f-search"
+    ],
+    "depends": [
+      "ENG-01"
+    ],
+    "priority": "P0",
+    "acceptance": [
+      "Search results with titles, URLs and snippets; bounded untrusted output"
+    ]
+  },
+  {
+    "key": "REL-01",
+    "week": 5,
+    "owner": "A",
+    "hours": 4,
+    "title": "Release, end-to-end testing and defense",
+    "rubric": [],
+    "depends": [
+      "ENG-02",
+      "PLAT-01",
+      "PLAT-02",
+      "ENG-03",
+      "ENG-04",
+      "PLAT-03",
+      "ENG-05",
+      "PLAT-04",
+      "ENG-06"
+    ],
+    "priority": "P0",
+    "acceptance": [
+      "Both developers rehearse rubric demo and verify evidence",
+      "Each registers for defense and submits own artifact",
+      "Tag tested release; document remaining gaps"
+    ]
+  }
+]
