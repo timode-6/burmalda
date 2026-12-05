@@ -23,6 +23,8 @@ tasks.withType<JavaCompile>().configureEach {
 
 dependencies {
     implementation("com.google.code.gson:gson:2.11.0")
+    implementation("io.github.cdimascio:dotenv-java:3.2.0")
+    runtimeOnly("org.postgresql:postgresql:42.7.15")
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
@@ -30,6 +32,7 @@ dependencies {
 
 application {
     mainClass.set("dev.burmalda.Main")
+    applicationDefaultJvmArgs = listOf("-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8")
 }
 
 // One Compose file owns container definitions. These tasks only start that stack.
@@ -39,7 +42,7 @@ val pathVariable = System.getenv().keys.firstOrNull { it.equals("PATH", ignoreCa
 val dockerPath = dockerExecutable.map { executable ->
     listOfNotNull(File(executable).parent, System.getenv(pathVariable)).joinToString(File.pathSeparator)
 }
-val composeArguments = listOf("compose", "--env-file", "infra/gateway.env", "-f", "infra/compose.yml")
+val composeArguments = listOf("compose", "--env-file", ".env", "--env-file", "infra/gateway.env", "-f", "infra/compose.yml")
 
 val buildSandboxImage by tasks.registering(Exec::class) {
     group = "application"
@@ -47,8 +50,8 @@ val buildSandboxImage by tasks.registering(Exec::class) {
     workingDir(rootDir)
     environment(pathVariable, dockerPath.get())
     doFirst {
-        require(file("infra/gateway.env").isFile) {
-            "Copy infra/gateway.env.example to infra/gateway.env and fill the three infrastructure secrets first."
+        require(file(".env").isFile && file("infra/gateway.env").isFile) {
+            "Copy .env.example to .env and infra/gateway.env.example to infra/gateway.env; fill the database and infrastructure secrets."
         }
     }
     commandLine(
@@ -69,14 +72,18 @@ val infraUp by tasks.registering(Exec::class) {
     )
 }
 
-tasks.named("run") {
+tasks.named<JavaExec>("run") {
     dependsOn(infraUp)
+    standardInput = System.`in`
 }
 
 tasks.test {
     useJUnitPlatform()
     val dockerTests = providers.environmentVariable("BURMALDA_DOCKER_TESTS").orElse("false")
+    val databaseTests = providers.environmentVariable("BURMALDA_DB_TESTS").orElse("false")
     environment("BURMALDA_DOCKER_TESTS", dockerTests.get())
+    environment("BURMALDA_DB_TESTS", databaseTests.get())
     inputs.property("dockerTests", dockerTests)
-    if (dockerTests.get() == "true") outputs.upToDateWhen { false }
+    inputs.property("databaseTests", databaseTests)
+    if (dockerTests.get() == "true" || databaseTests.get() == "true") outputs.upToDateWhen { false }
 }

@@ -1,5 +1,6 @@
 package dev.burmalda.sandbox;
 
+import dev.burmalda.config.ApplicationEnvironment;
 import java.time.Duration;
 import java.nio.file.Path;
 import java.util.Map;
@@ -55,9 +56,9 @@ public record SandboxConfig(
         }
     }
 
-    /** Read once at application startup. Java does not load .env files automatically. */
+    /** Application environment overrides local .env settings. */
     public static SandboxConfig fromEnvironment() {
-        return fromEnvironment(System.getenv());
+        return fromEnvironment(ApplicationEnvironment.load());
     }
 
     /** Explicit environment input also allows deterministic, offline tests. */

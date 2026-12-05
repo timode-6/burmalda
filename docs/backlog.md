@@ -35,8 +35,8 @@ Targets, not guarantees. A = engine; B = platform; release is joint. Confirm ass
 - [ ] Scoped instructions and lazy skill loading
 
 ## PLAT-02 — Shared service, session store, CLI and Telegram
-- [ ] One service and durable sessions, owner-only bot, CLI resumes same conversation
-- [ ] Both interfaces visibly named бурмалда
+- [ ] One service and durable sessions, owner-only bot, CLI resumes same conversation (implemented; live Telegram/CLI demo pending local bot setup)
+- [x] Both interfaces visibly named бурмалда (CLI banner and Telegram replies; set the bot display name in BotFather too)
 
 ## ENG-03 — Context accounting and compaction
 - [ ] Estimate context before call, reserve output budget, summarize old turns through gateway

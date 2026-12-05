@@ -1,6 +1,7 @@
 package dev.burmalda.engine;
 
 import com.google.gson.*;
+import dev.burmalda.config.ApplicationEnvironment;
 import dev.burmalda.contract.*;
 import java.io.IOException;
 import java.net.URI;
@@ -21,7 +22,7 @@ public final class LiteLlmGateway implements ModelGateway {
     }
 
     public static LiteLlmGateway fromEnvironment() {
-        var env = System.getenv();
+        var env = ApplicationEnvironment.load();
         return new LiteLlmGateway(env.getOrDefault("BURMALDA_GATEWAY_URL", "http://127.0.0.1:4000"),
                 env.get("BURMALDA_GATEWAY_KEY"), env.getOrDefault("BURMALDA_MAIN_MODEL", "main"));
     }
