@@ -1,0 +1,28 @@
+# Initial local setup. Start Ollama and install qwen2.5:7b separately.
+# main and fast share one model for now; fast is not a faster deployment yet.
+model_list:
+  - model_name: main
+    litellm_params:
+      model: ollama_chat/qwen2.5:7b
+      api_base: os.environ/OLLAMA_API_BASE
+  - model_name: fast
+    litellm_params:
+      model: ollama_chat/qwen2.5:7b
+      api_base: os.environ/OLLAMA_API_BASE
+
+# Add embed when the memory component selects an embedding model.
+# Cloud provider keys belong in gateway.env; reference them as os.environ/ANTHROPIC_API_KEY.
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+  store_model_in_db: true
+  store_prompts_in_spend_logs: false
+
+litellm_settings:
+  max_budget: 20
+  budget_duration: 1mo
+  json_logs: true
+  set_verbose: false
+  turn_off_message_logging: true
+
