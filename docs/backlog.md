@@ -47,7 +47,9 @@ Targets, not guarantees. A = engine; B = platform; release is joint. Confirm ass
 - [ ] Remember, recall, forget; retrieve facts across sessions
 
 ## PLAT-03 — Persistent queue, reminders and observability
-- [ ] Shared durable task queue and reminder delivery after restart
+- [x] Persist conversation tasks, preserve order, recover pending work and commit history/result atomically
+- [x] Deduplicate Telegram updates and resume saved reply delivery, including confirmed long-message parts
+- [x] Shared durable task queue and reminder delivery after restart (once/daily/weekly; list and cancellation; offline model/API and PostgreSQL checks)
 - [ ] Structured logs, traces and spend dashboard
 
 ## ENG-05 — MCP client and GitHub integration

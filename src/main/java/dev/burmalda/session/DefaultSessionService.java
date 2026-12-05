@@ -6,36 +6,38 @@ import dev.burmalda.contract.SessionService;
 import dev.burmalda.engine.AgentLoop;
 import java.io.IOException;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.RejectedExecutionException;
 
 /** Both channels enqueue complete turns through this single service instance. */
 public final class DefaultSessionService implements SessionService, AutoCloseable {
     private final SessionStore store;
+    private final TaskStore tasks;
     private final AgentLoop loop;
     private final String instructions;
     private final List<ModelGateway.ToolDefinition> tools;
     private final UUID activeSessionId;
-    private final ExecutorService queue;
+    private final TaskWorker worker;
 
-    public DefaultSessionService(SessionStore store, AgentLoop loop, String instructions,
-                                 List<ModelGateway.ToolDefinition> tools) throws SQLException {
+    public DefaultSessionService(SessionStore store, TaskStore tasks, AgentLoop loop, String instructions,
+                                 List<ModelGateway.ToolDefinition> tools, Duration pollInterval) throws SQLException {
 
         this.store = Objects.requireNonNull(store, "store");
+        this.tasks = Objects.requireNonNull(tasks, "tasks");
         this.loop = Objects.requireNonNull(loop, "loop");
         this.instructions = Objects.requireNonNull(instructions, "instructions");
         this.tools = List.copyOf(tools);
+        if (pollInterval.toMillis() < 1) throw new IllegalArgumentException("Queue poll interval must be positive");
 
         activeSessionId = store.getOrCreateActiveSession();
-        queue = Executors.newSingleThreadExecutor(Thread.ofPlatform().name("burmalda-session").factory());
+        tasks.start(activeSessionId);
+        worker = new TaskWorker(tasks, this::processTask, pollInterval);
+        worker.start();
     }
 
     @Override public UUID activeSession() {
@@ -51,31 +53,20 @@ public final class DefaultSessionService implements SessionService, AutoCloseabl
             return CompletableFuture.failedFuture(new IllegalArgumentException("Unknown active session"));
         }
 
-        try {
-            return CompletableFuture.supplyAsync(() -> processMessage(message), queue);
-        } catch (RejectedExecutionException closed) {
-            return CompletableFuture.failedFuture(closed);
-        }
+        return worker.submit(sessionId, channel, message);
     }
 
-    private String processMessage(Message.User message) {
-        try {
-            var history = new ArrayList<>(store.loadHistory(activeSessionId));
-            int previousSize = history.size();
-            history.add(message);
+    private String processTask(Task task) throws IOException, SQLException, InterruptedException {
+        var history = new ArrayList<>(store.loadHistory(activeSessionId));
+        int previousSize = history.size();
+        history.add(task.message());
 
-            var completed = loop.run(activeSessionId, instructions, history, tools);
-            store.appendMessages(activeSessionId, previousSize, completed.subList(previousSize, completed.size()));
-            return ((Message.Assistant) completed.getLast()).text();
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            throw new CompletionException(interrupted);
-        } catch (IOException | SQLException failure) {
-            throw new CompletionException(failure);
-        }
+        var completed = loop.run(activeSessionId, instructions, history, tools);
+        tasks.complete(task, previousSize, completed.subList(previousSize, completed.size()));
+        return ((Message.Assistant) completed.getLast()).text();
     }
 
     @Override public void close() {
-        queue.close();
+        worker.close();
     }
 }

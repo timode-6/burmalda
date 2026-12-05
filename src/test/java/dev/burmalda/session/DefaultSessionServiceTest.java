@@ -6,10 +6,12 @@ import dev.burmalda.contract.SessionService.Channel;
 import dev.burmalda.engine.AgentLoop;
 import java.io.IOException;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -18,6 +20,42 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DefaultSessionServiceTest {
+    @Test
+    void shutdownFinishesTheActiveTurnAndLeavesQueuedWorkForTheNextStart() throws Exception {
+        var store = new MemoryStore();
+        var tasks = new InMemoryTaskStore(store);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        ModelGateway gateway = (instructions, history, tools) -> {
+            entered.countDown();
+            if (!release.await(5, TimeUnit.SECONDS)) throw new IOException("Test model timed out");
+            return reply("first completed");
+        };
+        var loop = new AgentLoop(gateway, (id, call) -> call.result(false, "No tools"), 0);
+        CompletionStage<String> queued;
+        try (var service = new DefaultSessionService(store, tasks, loop, "", List.of(), Duration.ofMillis(10))) {
+            try {
+                var active = service.submit(service.activeSession(), Channel.CLI, new Message.User("first"));
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                queued = service.submit(service.activeSession(), Channel.TELEGRAM, new Message.User("second"));
+                // Closing from a completion callback must not deadlock the worker on itself.
+                var closed = active.thenRun(service::close);
+                release.countDown();
+                closed.toCompletableFuture().get(5, TimeUnit.SECONDS);
+            } finally { release.countDown(); }
+        }
+        assertThrows(CompletionException.class, () -> queued.toCompletableFuture().join());
+        assertEquals(2, store.messages.size());
+
+        var resumedLoop = new AgentLoop((instructions, history, tools) -> reply("reply-" + history.size()),
+                (id, call) -> call.result(false, "No tools"), 0);
+        try (var resumed = new DefaultSessionService(store, tasks, resumedLoop, "", List.of(), Duration.ofMillis(10))) {
+            assertEquals("reply-5", resumed.submit(resumed.activeSession(), Channel.CLI,
+                    new Message.User("third")).toCompletableFuture().get(5, TimeUnit.SECONDS));
+            assertEquals(new Message.User("second"), store.messages.get(2));
+        }
+    }
+
     @Test
     void serializesBothChannelsIncludingHistoryLoadAndSave() throws Exception {
         var store = new MemoryStore();
@@ -81,7 +119,7 @@ class DefaultSessionServiceTest {
 
     private static DefaultSessionService service(SessionStore store, ModelGateway gateway) throws SQLException {
         var loop = new AgentLoop(gateway, (session, call) -> call.result(false, "No tools"), 0);
-        return new DefaultSessionService(store, loop, "", List.of());
+        return new DefaultSessionService(store, new InMemoryTaskStore(store), loop, "", List.of(), Duration.ofMillis(10));
     }
 
     private static ModelGateway.Reply reply(String text) {
