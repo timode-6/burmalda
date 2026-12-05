@@ -9,12 +9,31 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Fill POSTGRES_PASSWORD in infra/gateway.env}
     volumes:
       - gateway-db:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
       interval: 5s
       timeout: 3s
       retries: 20
     restart: unless-stopped
+
+  # One-shot database setup, including when the PostgreSQL volume already exists.
+  app-db-init:
+    image: postgres:17
+    environment:
+      PGHOST: postgres
+      PGDATABASE: postgres
+      PGUSER: litellm
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Fill POSTGRES_PASSWORD in infra/gateway.env}
+      BURMALDA_DB_PASSWORD: ${BURMALDA_DB_PASSWORD:?Fill BURMALDA_DB_PASSWORD in .env}
+    volumes:
+      - ./create-app-db.sql:/create-app-db.sql:ro
+    command: ["psql", "--no-psqlrc", "--set=ON_ERROR_STOP=1", "--file=/create-app-db.sql"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
 
   litellm:
     image: ghcr.io/berriai/litellm:v1.112.2
@@ -36,6 +55,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      app-db-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python3", "-c",
              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/readiness', timeout=2).close()"]

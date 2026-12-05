@@ -50,19 +50,21 @@ jobs:
           from pathlib import Path
           import subprocess
 
-          command = ["docker", "compose", "--env-file", "infra/gateway.env.example",
+          command = ["docker", "compose", "--env-file", ".env.example", "--env-file", "infra/gateway.env.example",
                      "-f", "infra/compose.yml", "--profile", "*", "config"]
           environment = dict(os.environ)
           # Ignore developer/runner configuration; only dummy values may enter these checks.
-          for line in Path("infra/gateway.env.example").read_text().splitlines():
-              if line.strip() and not line.lstrip().startswith("#"):
-                  environment.pop(line.partition("=")[0].strip(), None)
+          for template in (".env.example", "infra/gateway.env.example"):
+              for line in Path(template).read_text().splitlines():
+                  if line.strip() and not line.lstrip().startswith("#"):
+                      environment.pop(line.partition("=")[0].strip(), None)
           environment.pop("BURMALDA_SANDBOX_IMAGE", None)
           environment.pop("COMPOSE_PROFILES", None)
           secrets = {
               "POSTGRES_PASSWORD": "ci-placeholder-only",
               "LITELLM_MASTER_KEY": "sk-ci-placeholder-only-not-a-real-key",
               "LITELLM_SALT_KEY": "sk-ci-placeholder-only-not-a-real-salt",
+              "BURMALDA_DB_PASSWORD": "ci-app-password-only",
           }
 
           def render(values):
@@ -83,14 +85,21 @@ jobs:
           result = render(secrets)
           assert result.returncode == 0, result.stderr
           services = json.loads(result.stdout)["services"]
-          assert set(services) == {"postgres", "litellm", "sandbox-image"}, services.keys()
+          assert set(services) == {"postgres", "app-db-init", "litellm", "sandbox-image"}, services.keys()
           assert services["sandbox-image"]["profiles"] == ["build"]
           assert not services["postgres"].get("profiles")
           gateway = services["litellm"]
           assert not gateway.get("profiles")
-          assert set(gateway["depends_on"]) == {"postgres"}
+          assert set(gateway["depends_on"]) == {"postgres", "app-db-init"}
+          assert gateway["depends_on"]["app-db-init"]["condition"] == "service_completed_successfully"
+          assert services["postgres"]["ports"][0]["host_ip"] == "127.0.0.1"
+          initializer = services["app-db-init"]
+          assert initializer["environment"]["BURMALDA_DB_PASSWORD"] == secrets["BURMALDA_DB_PASSWORD"]
+          assert initializer["depends_on"]["postgres"]["condition"] == "service_healthy"
+          assert initializer["restart"] == "no"
           assert gateway["environment"]["OPENAI_API_KEY"] == ""
           assert gateway["environment"]["ANTHROPIC_API_KEY"] == ""
+          assert "BURMALDA_DB_PASSWORD" not in gateway["environment"]
           assert gateway["environment"]["OLLAMA_API_BASE"] == "http://host.docker.internal:11434"
           print("PASS: no provider keys required; Ollama absent; sandbox requires build profile")
 

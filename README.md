@@ -1,12 +1,12 @@
 # бурмалда
 
-Personal AI assistant — Module 1. The Docker executor and LiteLLM infrastructure are implemented. Main still prints the project banner; the agent loop is not connected yet.
+Personal AI assistant — Module 1. The Docker executor, LiteLLM client, PostgreSQL session service, interactive CLI and owner-only Telegram adapter are implemented.
 
 ## Local development
 
 Use JDK 21, the included Gradle wrapper and Docker with Linux containers. On Windows use `gradlew.bat`.
 
-Start Ollama separately and install `qwen2.5:7b`. Copy `infra/gateway.env.example` to `infra/gateway.env` and fill `LITELLM_MASTER_KEY`, `LITELLM_SALT_KEY` and `POSTGRES_PASSWORD` with your own random values. Use an `sk-` prefix for the master key and URL-safe characters for the database password. Keep the salt key stable. Cloud provider keys can remain empty.
+Start Ollama separately and install `qwen2.5:7b`. Copy `.env.example` to `.env` and set `BURMALDA_DB_PASSWORD`. Copy `infra/gateway.env.example` to `infra/gateway.env` and fill `LITELLM_MASTER_KEY`, `LITELLM_SALT_KEY` and `POSTGRES_PASSWORD` with your own random values. Use an `sk-` prefix for the master key and URL-safe characters for the infrastructure database password. Keep the salt key stable. Cloud provider keys can remain empty.
 
 If Docker is not on PATH, set `BURMALDA_DOCKER_EXECUTABLE` to its full path. The `run` task builds the sandbox image and starts PostgreSQL/LiteLLM using `infra/compose.yml` before Java. The gateway is available at http://127.0.0.1:4000; Admin UI is at `/ui` (user `admin`, password: master key). Containers remain running after Java exits.
 
@@ -15,13 +15,51 @@ If Docker is not on PATH, set `BURMALDA_DOCKER_EXECUTABLE` to its full path. The
 ./gradlew --console=plain run
 ```
 
+Set `BURMALDA_DB_PASSWORD` and an application virtual key in `BURMALDA_GATEWAY_KEY` in the root `.env` once. Java reads this file automatically; existing process environment variables override its values. Run `./gradlew --console=plain run` for an interactive chat, or add `--args=workspace-read` / `--args=workspace` to enable read-only / read-write workspace tools. Commands: `/help`, `/session`, `/exit`; end-of-input also exits. Empty lines are skipped, and a failed request does not close the CLI. All modes resume the same PostgreSQL session.
+
+Generate the application virtual key in the local LiteLLM Admin UI, limiting its models to `main` and `fast`, then save the generated key in `.env`. This is a separate key from `LITELLM_MASTER_KEY`; the master key stays in `infra/gateway.env`. See [LiteLLM key management](https://docs.litellm.ai/docs/proxy/virtual_keys).
+
+Console input/output and the application JVM use UTF-8. In IntelliJ IDEA, set **Settings → Editor → General → Console → Default Encoding → UTF-8** if Russian text is garbled, then restart the Gradle run. This console setting is separate from the source file encoding.
+
+A prompt passed as an argument, such as `--args="Hello"` or `--args="workspace-read List files"`, still runs one turn and exits. In this single-turn mode, `BURMALDA_TRACE_TOOLS=true` enables tool diagnostics.
+
 SET-01 contracts live in `dev.burmalda.contract`. The offline tool-call example runs as part of the test suite. See `docs/decisions.md` for ownership and integration behavior.
 
 `test` runs offline checks by default. To include Docker tests with a running engine and prebuilt sandbox image, set `$env:BURMALDA_DOCKER_TESTS = "true"` in PowerShell, then run `./gradlew.bat test`. Remove the variable afterwards with `Remove-Item Env:BURMALDA_DOCKER_TESTS`.
 
+Set `BURMALDA_DB_TESTS=true` and the database connection variables to include the PostgreSQL integration test in the same `test` task. It uses a fake model and a temporary schema, leaving the owner's conversation untouched.
+
+## Telegram
+
+Create a bot with [@BotFather](https://t.me/BotFather) using `/newbot`. Set its display name to **бурмалда**, choose an available username ending in `bot`, and save the token in the root `.env` as `TELEGRAM_BOT_TOKEN`. Open your new bot and send `/start`.
+
+Before starting the application, run this in PowerShell from the project root to find your numeric user ID. It prints only IDs and usernames, not the token or message text. Choose your own account, then save its ID as `TELEGRAM_OWNER_ID` in `.env` (not an `@username`). If the list is empty, send another message to your bot and repeat.
+
+```powershell
+try {
+    $tokenLine = Get-Content .env | Where-Object { $_ -match '^TELEGRAM_BOT_TOKEN=' } | Select-Object -Last 1
+    $botToken = ($tokenLine -split '=', 2)[1].Trim().Trim('"')
+    $updates = Invoke-RestMethod -Method Post -Uri ("https://api.telegram.org/bot{0}/getUpdates" -f $botToken) -Body @{ timeout = 0 } -ErrorAction Stop
+    $updates.result | Where-Object { $_.message.chat.type -eq 'private' } |
+        Select-Object @{Name='ID'; Expression={$_.message.from.id}}, @{Name='Username'; Expression={$_.message.from.username}} -Unique
+} catch {
+    Write-Host 'Could not read updates. Check the token and stop any other instance of this bot.'
+} finally {
+    Remove-Variable tokenLine, botToken, updates -ErrorAction SilentlyContinue
+}
+```
+
+Run the usual `./gradlew --console=plain run`. Telegram polls in the background while CLI uses the same service, active session, history and queue. `workspace` / `workspace-read` apply the same tool permissions to both channels. The bot accepts only the configured owner's private messages; other users and groups are ignored before enqueueing. `/start`, `/help` and `/session` are local commands. Replies contain the project name; long answers are split into plain-text messages. Only text input is supported.
+
+Leave both Telegram settings empty to use CLI alone; partially configured settings fail at startup. `/exit` or CLI end-of-input stops the bot as well. Single-turn command-line prompts do not start Telegram. Use only one running instance for each bot token; an existing webhook must be removed before polling can work. Temporary connection errors and rate limits are retried without rerunning the agent turn; permanent API errors stop Telegram and leave CLI available. Polling offsets and pending deliveries are currently in memory, so a restart can cause redelivery of an unacknowledged message; durable queue/recovery belongs to PLAT-03.
+
+Offline tests use a local fake Telegram API and fake models. A real Telegram demo still requires your local token and owner ID. API behavior follows the [Telegram Bot API](https://core.telegram.org/bots/api#getupdates).
+
 ## Configuration
 
-`.env.example` contains sandbox and planned application settings. `infra/gateway.env` belongs to Compose and LiteLLM only. Java does not automatically load `.env` files. Never commit secrets or pass provider/admin keys to the Java agent or sandbox; the application needs a separate virtual gateway key.
+`.env.example` contains sandbox and application settings. `ApplicationEnvironment` loads `.env` from the working directory (the project root for Gradle `run`), with process environment variables taking precedence. A missing file is allowed when settings are supplied entirely through the environment. `infra/gateway.env` belongs to Compose and LiteLLM only and is never loaded by Java. Never commit secrets or pass provider/admin keys to the Java agent or sandbox; the application needs a separate virtual gateway key.
+
+PostgreSQL also hosts the application's `burmalda` database. The one-shot `app-db-init` service creates it, its separate non-admin `burmalda` role and the `sessions`/`messages` tables using `infra/create-app-db.sql`. One session is active for the configured owner; messages have a per-session position, kind and complete JSON payload. Repeated startup preserves data and applies the password from `.env`. Java connects at `jdbc:postgresql://127.0.0.1:5432/burmalda`; the port is published only on localhost. `PostgresSessionStore` reads/appends history, and `DefaultSessionService` serializes calls to `AgentLoop`, saving a complete successful turn before returning its reply.
 
 Models are configured in `infra/litellm.yml`: `main` and `fast` currently share `qwen2.5:7b`. `OLLAMA_API_BASE` in the gateway environment points to the external Ollama; `host.docker.internal` refers to the host from inside Docker. Ollama must listen on an address reachable from the containers. Sandbox limits are listed in `.env.example`; only the session folder is mounted at `/workspace`.
 
@@ -29,4 +67,4 @@ The gateway budget is 20 USD per calendar month (`max_budget: 20`, `budget_durat
 
 ## Status
 
-PLAT-01: isolated Bash/PowerShell execution, shared infrastructure startup, gateway authentication, native tool calling and persisted token usage are verified. All 79 enabled tests passed on Windows with Docker Desktop; two POSIX-only tests were skipped. The monthly budget was applied and confirmed through the gateway API. The `embed` route belongs to the memory integration. The Java gateway client, agent loop and other project stages remain separate work. See `docs/backlog.md` and `docs/rubric-evidence.md`.
+PLAT-01: isolated Bash/PowerShell execution, gateway authentication, native tool calling and monthly budget are verified. ENG-02 workspace tools are connected through the PLAT-02 PostgreSQL session service. Last backend integration checks: 86 Java tests and 3 Python tests passed with Docker and PostgreSQL enabled; two POSIX-only checks were skipped on Windows. CLI and Telegram are implemented; the live cross-channel Telegram demo remains pending local setup. The `embed` route belongs to memory integration. See `docs/backlog.md` and `docs/rubric-evidence.md`.
