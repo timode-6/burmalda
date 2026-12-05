@@ -10,6 +10,9 @@ import java.util.UUID;
 
 /** Maps service-issued UUIDs to persistent, separate workspace directories. */
 final class SessionWorkspaces {
+    private static final String PRIVATE_DIRECTORY_PERMISSIONS = "rwx------";
+    private static final String UNIX_UID = "unix:uid";
+    private static final String UNIX_GID = "unix:gid";
     private final Path configuredRoot;
 
     SessionWorkspaces(Path root) {
@@ -23,7 +26,7 @@ final class SessionWorkspaces {
 
         if (Files.getFileStore(root).supportsFileAttributeView("posix")) {
             // The private parent protects writable children from other host users.
-            Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("rwx------"));
+            Files.setPosixFilePermissions(root, PosixFilePermissions.fromString(PRIVATE_DIRECTORY_PERMISSIONS));
         }
 
         Path directory = root.resolve(sessionId.toString());
@@ -33,7 +36,7 @@ final class SessionWorkspaces {
         if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
             try {
                 Files.createDirectory(directory, PosixFilePermissions.asFileAttribute(
-                        PosixFilePermissions.fromString("rwx------")));
+                        PosixFilePermissions.fromString(PRIVATE_DIRECTORY_PERMISSIONS)));
             } catch (UnsupportedOperationException e) {
                 // Docker Desktop uses Windows ACLs, not POSIX ownership.
                 Files.createDirectories(directory);
@@ -60,8 +63,8 @@ final class SessionWorkspaces {
     /** Match the host owner on Linux so both the service and container can edit the same files. */
     static String containerUser(Path directory) throws IOException {
         try {
-            int uid = ((Number) Files.getAttribute(directory, "unix:uid", LinkOption.NOFOLLOW_LINKS)).intValue();
-            int gid = ((Number) Files.getAttribute(directory, "unix:gid", LinkOption.NOFOLLOW_LINKS)).intValue();
+            int uid = ((Number) Files.getAttribute(directory, UNIX_UID, LinkOption.NOFOLLOW_LINKS)).intValue();
+            int gid = ((Number) Files.getAttribute(directory, UNIX_GID, LinkOption.NOFOLLOW_LINKS)).intValue();
             return uid > 0 ? uid + ":" + gid : "10001:10001";
         } catch (UnsupportedOperationException e) {
             // Docker Desktop translates Windows ACLs; there is no host Unix owner to match.
@@ -71,13 +74,13 @@ final class SessionWorkspaces {
 
     private static void securePosixDirectory(Path directory, Path root) throws IOException {
         if (!Files.getFileStore(directory).supportsFileAttributeView("posix")) return;
-        int serviceUid = ((Number) Files.getAttribute(root, "unix:uid")).intValue();
+        int serviceUid = ((Number) Files.getAttribute(root, UNIX_UID)).intValue();
         if (serviceUid == 0) {
             // Even when the service runs as root, agent commands must remain non-root.
-            Files.setAttribute(directory, "unix:uid", 10001, LinkOption.NOFOLLOW_LINKS);
-            Files.setAttribute(directory, "unix:gid", 10001, LinkOption.NOFOLLOW_LINKS);
+            Files.setAttribute(directory, UNIX_UID, 10001, LinkOption.NOFOLLOW_LINKS);
+            Files.setAttribute(directory, UNIX_GID, 10001, LinkOption.NOFOLLOW_LINKS);
         }
         Files.getFileAttributeView(directory, java.nio.file.attribute.PosixFileAttributeView.class,
-                LinkOption.NOFOLLOW_LINKS).setPermissions(PosixFilePermissions.fromString("rwx------"));
+                LinkOption.NOFOLLOW_LINKS).setPermissions(PosixFilePermissions.fromString(PRIVATE_DIRECTORY_PERMISSIONS));
     }
 }

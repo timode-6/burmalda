@@ -106,7 +106,8 @@ final class DockerProcessRunner implements ContainerRunner {
 
     private static Thread readOutput(Process process, BoundedOutput output,
                                      AtomicReference<IOException> failure) {
-        return Thread.ofVirtual().name("burmalda-docker-output").start(() -> {
+        // Dedicated daemon threads handle the blocking process pipes.
+        return Thread.ofPlatform().daemon().name("burmalda-docker-output").start(() -> {
             try (InputStream stream = process.getInputStream()) {
                 byte[] buffer = new byte[8192];
                 int count;
@@ -118,7 +119,7 @@ final class DockerProcessRunner implements ContainerRunner {
     }
 
     private static Thread writeInput(Process process, byte[] input, AtomicReference<IOException> failure) {
-        return Thread.ofVirtual().name("burmalda-docker-input").start(() -> {
+        return Thread.ofPlatform().daemon().name("burmalda-docker-input").start(() -> {
             try (var stream = process.getOutputStream()) {
                 stream.write(input);
             } catch (IOException e) {
