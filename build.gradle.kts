@@ -1,3 +1,5 @@
+import java.io.File
+
 plugins {
     application
 }
@@ -30,6 +32,51 @@ application {
     mainClass.set("dev.burmalda.Main")
 }
 
+// One Compose file owns container definitions. These tasks only start that stack.
+val dockerExecutable = providers.environmentVariable("BURMALDA_DOCKER_EXECUTABLE").orElse("docker")
+// Docker Desktop also starts credential helpers from its bin directory.
+val pathVariable = System.getenv().keys.firstOrNull { it.equals("PATH", ignoreCase = true) } ?: "PATH"
+val dockerPath = dockerExecutable.map { executable ->
+    listOfNotNull(File(executable).parent, System.getenv(pathVariable)).joinToString(File.pathSeparator)
+}
+val composeArguments = listOf("compose", "--env-file", "infra/gateway.env", "-f", "infra/compose.yml")
+
+val buildSandboxImage by tasks.registering(Exec::class) {
+    group = "application"
+    description = "Build the command sandbox image described in the shared Compose file."
+    workingDir(rootDir)
+    environment(pathVariable, dockerPath.get())
+    doFirst {
+        require(file("infra/gateway.env").isFile) {
+            "Copy infra/gateway.env.example to infra/gateway.env and fill the three infrastructure secrets first."
+        }
+    }
+    commandLine(
+        listOf(dockerExecutable.get()) + composeArguments +
+                listOf("--profile", "build", "build", "sandbox-image")
+    )
+}
+
+val infraUp by tasks.registering(Exec::class) {
+    group = "application"
+    description = "Start PostgreSQL and LiteLLM and wait for readiness."
+    dependsOn(buildSandboxImage)
+    workingDir(rootDir)
+    environment(pathVariable, dockerPath.get())
+    commandLine(
+        listOf(dockerExecutable.get()) + composeArguments +
+                listOf("up", "--detach", "--wait")
+    )
+}
+
+tasks.named("run") {
+    dependsOn(infraUp)
+}
+
 tasks.test {
     useJUnitPlatform()
+    val dockerTests = providers.environmentVariable("BURMALDA_DOCKER_TESTS").orElse("false")
+    environment("BURMALDA_DOCKER_TESTS", dockerTests.get())
+    inputs.property("dockerTests", dockerTests)
+    if (dockerTests.get() == "true") outputs.upToDateWhen { false }
 }

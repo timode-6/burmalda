@@ -12,3 +12,5 @@ Use Java 21, the bundled Gradle 9.1.0 wrapper and one application process. Keep 
 ## First integration check
 
 ENG-01 and PLAT-01 can start independently against the Java contracts. Their first joint check is a file listing requested by a real gateway tool call, executed in the sandbox and returned in the final answer. The current ContractExample uses fakes. Cross-channel persistence belongs to PLAT-02.
+
+PLAT-01 implementation: create `DockerSandboxExecutor` with `SandboxConfig` and an engine-provided `CommandResolver` that returns a shell and script for accepted tool calls. The executor preserves call IDs, mounts only the session folder and returns text output/errors; tool names and JSON schemas remain the engine's responsibility. All container definitions are in `infra/compose.yml`; Ollama runs separately. The `main` and `fast` routes share `qwen2.5:7b`. Java-loop integration and the embedding route remain pending their engine tasks. Setup and verification status are in README.md.

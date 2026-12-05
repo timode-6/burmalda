@@ -41,6 +41,63 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate compose when present
+      - name: Check Compose configuration boundaries
         if: ${{ hashFiles('infra/compose.yml') != '' }}
-        run: docker compose --env-file .env.example --env-file infra/gateway.env.example -f infra/compose.yml config --quiet
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          command = ["docker", "compose", "--env-file", "infra/gateway.env.example",
+                     "-f", "infra/compose.yml", "--profile", "*", "config"]
+          environment = dict(os.environ)
+          # Ignore developer/runner configuration; only dummy values may enter these checks.
+          for line in Path("infra/gateway.env.example").read_text().splitlines():
+              if line.strip() and not line.lstrip().startswith("#"):
+                  environment.pop(line.partition("=")[0].strip(), None)
+          environment.pop("BURMALDA_SANDBOX_IMAGE", None)
+          environment.pop("COMPOSE_PROFILES", None)
+          secrets = {
+              "POSTGRES_PASSWORD": "ci-placeholder-only",
+              "LITELLM_MASTER_KEY": "sk-ci-placeholder-only-not-a-real-key",
+              "LITELLM_SALT_KEY": "sk-ci-placeholder-only-not-a-real-salt",
+          }
+
+          def render(values):
+              return subprocess.run(command + ["--format", "json"],
+                                    env=environment | values, capture_output=True,
+                                    text=True, timeout=30)
+
+          for key in secrets:
+              for empty in (False, True):
+                  values = secrets.copy()
+                  values.pop(key)
+                  if empty:
+                      values[key] = ""
+                  result = render(values)
+                  assert result.returncode != 0 and key in result.stderr, (key, empty)
+          print("PASS: each required secret rejects missing and empty values")
+
+          result = render(secrets)
+          assert result.returncode == 0, result.stderr
+          services = json.loads(result.stdout)["services"]
+          assert set(services) == {"postgres", "litellm", "sandbox-image"}, services.keys()
+          assert services["sandbox-image"]["profiles"] == ["build"]
+          assert not services["postgres"].get("profiles")
+          gateway = services["litellm"]
+          assert not gateway.get("profiles")
+          assert set(gateway["depends_on"]) == {"postgres"}
+          assert gateway["environment"]["OPENAI_API_KEY"] == ""
+          assert gateway["environment"]["ANTHROPIC_API_KEY"] == ""
+          assert gateway["environment"]["OLLAMA_API_BASE"] == "http://host.docker.internal:11434"
+          print("PASS: no provider keys required; Ollama absent; sandbox requires build profile")
+
+          address = "http://models.example.invalid:11434"
+          result = render(secrets | {"OLLAMA_API_BASE": address})
+          assert result.returncode == 0, result.stderr
+          gateway = json.loads(result.stdout)["services"]["litellm"]
+          assert gateway["environment"]["OLLAMA_API_BASE"] == address
+          print("PASS: an external Ollama address reaches the gateway configuration")
+          PY

@@ -26,9 +26,9 @@ Targets, not guarantees. A = engine; B = platform; release is joint. Confirm ass
 - [ ] Fake-model tests, limits and failure handling
 
 ## PLAT-01 — LiteLLM gateway and isolated shell executor
-- [ ] Compose gateway, budget and model aliases
-- [ ] Docker sandbox default, no host fallback, limits and Bash/PowerShell 7 support
-- [ ] Prove isolation and shell behavior with tests
+- [x] Compose gateway, budget and model aliases (20 USD/month; main/fast verified)
+- [x] Docker sandbox default, no host fallback, limits and Bash/PowerShell 7 support
+- [x] Prove isolation and shell behavior with tests
 
 ## ENG-02 — Filesystem, AGENTS.md and SKILL.md
 - [ ] Bounded read/edit/tree with path jail and symlink tests
