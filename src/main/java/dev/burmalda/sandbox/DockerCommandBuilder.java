@@ -17,7 +17,7 @@ final class DockerCommandBuilder {
         requireContainerName(containerName);
         Objects.requireNonNull(workspace, "workspace");
         Objects.requireNonNull(shell, "shell");
-        if (containerUser == null || !containerUser.matches("[1-9][0-9]*:[0-9]+")) {
+        if (containerUser == null || !containerUser.matches("[1-9]\\d*:\\d+")) {
             throw new IllegalArgumentException("Container user must be a non-root numeric UID:GID");
         }
         Path absolute = workspace.toAbsolutePath().normalize();

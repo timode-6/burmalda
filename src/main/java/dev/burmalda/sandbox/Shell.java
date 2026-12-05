@@ -29,8 +29,10 @@ public enum Shell {
     private static List<String> powerShellFlags() {
         try (var stream = Shell.class.getResourceAsStream("/sandbox/pwsh-bootstrap.ps1")) {
             if (stream == null) throw new IllegalStateException("Missing PowerShell bootstrap resource");
+
             String bootstrap = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
             String encoded = Base64.getEncoder().encodeToString(bootstrap.getBytes(StandardCharsets.UTF_16LE));
+
             return List.of("-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded);
         } catch (IOException e) {
             throw new IllegalStateException("Cannot load PowerShell bootstrap", e);

@@ -33,12 +33,14 @@ public record SandboxConfig(
 
         if (pidsLimit <= 0) throw new IllegalArgumentException("pidsLimit must be positive");
 
-        if (timeout == null || timeout.compareTo(Duration.ofMillis(1)) < 0) {
+        if (timeout == null) {
             throw new IllegalArgumentException("timeout must be at least one millisecond");
         }
 
         try {
-            timeout.toMillis();
+            if (timeout.toMillis() < 1) {
+                throw new IllegalArgumentException("timeout must be at least one millisecond");
+            }
         } catch (ArithmeticException e) {
             throw new IllegalArgumentException("timeout is too large", e);
         }
