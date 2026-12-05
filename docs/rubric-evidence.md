@@ -3,7 +3,7 @@ Update status, test and demo links as each feature merges. PLAT-01 verified on 2
 
 | Criterion | Points | Issue | Evidence |
 |---|---:|---|---|
-| Filesystem, AGENTS.md, SKILL.md, directory tree | 5 | ENG-02 | Pending |
+| Filesystem, AGENTS.md, SKILL.md, directory tree | 5 | ENG-02 | [Workspace tests](../src/test/python/test_workspace_tools.py) passed for scoped instructions, lazy skill loading, file edits, and path restrictions. [Docker integration test](../src/test/java/dev/burmalda/workspace/WorkspaceDockerTest.java) passed. In the live demo, the agent created `marker-731.txt`, then a fresh read-only run listed it and read `buongiorno`. |
 | Gateway client and native tool calling | 5 | ENG-01 | Pending |
 | MCP | 5 | ENG-05 | Pending |
 | Shell/OS, Linux and PowerShell 7+ | 5 | PLAT-01 | [Docker tests](../src/test/java/dev/burmalda/sandbox/DockerSandboxIntegrationTest.java): Bash and PowerShell 7 in Linux containers; native Windows/macOS scope remains open |
