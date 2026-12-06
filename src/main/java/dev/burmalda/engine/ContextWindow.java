@@ -61,9 +61,15 @@ public record ContextWindow(int tokens, int outputReserve) {
         if (estimate(instructions, history, tools) <= budget) return List.copyOf(history);
         int latest = history.size() - 1;
         while (latest >= 0 && !(history.get(latest) instanceof Message.User)) latest--;
-        if (latest <= 0 || estimate(instructions, history.subList(latest, history.size()), tools) >= budget) {
+        if (latest <= 0) {
             throw new IOException("Active turn, instructions or tool schemas exceed the context budget");
         }
+
+        var active = history.subList(latest, history.size());
+        long remaining = budget - estimate(instructions, active, tools);
+        if (remaining < 0) throw new IOException("Active turn, instructions or tool schemas exceed the context budget");
+        long summaryRoom = remaining - (estimate("", List.of(new Message.User(LABEL)), List.of()) - 32);
+        if (summaryRoom < 1) return List.copyOf(active);
 
         // Include as many complete turns as fit in each summary request. The active turn stays verbatim.
         Message.User summary = null;
@@ -86,17 +92,32 @@ public record ContextWindow(int tokens, int outputReserve) {
             }
             if (end == start) throw new IOException("An archived turn cannot fit in a summary request");
             batch.add(SUMMARY_REQUEST);
-            var reply = gateway.complete(SUMMARIZE, List.copyOf(batch), List.of(), Math.min(256, outputReserve)).message();
+            int maxOutput = (int) Math.min(Math.min(256, outputReserve), summaryRoom);
+            var reply = gateway.complete(SUMMARIZE, List.copyOf(batch), List.of(), maxOutput).message();
             if (!reply.calls().isEmpty() || reply.text() == null || reply.text().isBlank()) {
                 throw new IOException("Expected a text summary from gateway");
             }
-            summary = new Message.User(LABEL + reply.text());
+            String text = fittingPrefix(reply.text(), summaryRoom);
+            summary = text.isBlank() ? null : new Message.User(LABEL + text);
             start = end;
         }
         var view = new ArrayList<Message>();
-        view.add(summary);
-        view.addAll(history.subList(latest, history.size()));
-        if (estimate(instructions, view, tools) > budget) throw new IOException("Summary and active turn exceed context budget");
+        if (summary != null) view.add(summary);
+        view.addAll(active);
         return List.copyOf(view);
+    }
+
+    /** Match the estimator's UTF-8 units without splitting a Unicode code point. */
+    private static String fittingPrefix(String text, long limit) {
+        if (bytes(text) <= limit) return text;
+        int end = 0;
+        while (end < text.length()) {
+            int cp = text.codePointAt(end);
+            int width = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+            if (width > limit) break;
+            limit -= width;
+            end += Character.charCount(cp);
+        }
+        return text.substring(0, end);
     }
 }

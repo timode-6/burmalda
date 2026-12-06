@@ -142,3 +142,16 @@ on GitHub. The Java client starts the server over stdio, negotiates the protocol
 pages through tools/list, and invokes list_commits with perPage=1. The repository
 comes from owner configuration. Only the SHA and commit URL return to the model.
 Offline protocol tests use a separate fixture JVM and need no credentials.
+
+## Web search (ENG-06)
+
+Set `SEARCH_API_KEY` to a Tavily API key in the application
+environment or root .env. CLI and Telegram then advertise `web_search`. The app
+sends the query to Tavily over HTTPS and returns up to three titles, source URLs
+and snippets as untrusted data. The provider body is limited to 256 KiB and the
+serialized tool result to 1,536 UTF-8 bytes. The tool does not open result URLs.
+
+With infrastructure running, use
+`BURMALDA_TRACE_TOOLS=true ./gradlew --console=plain run -x infraUp --args="Use web_search to find the official pgvector documentation and give its source URL"`.
+Verify the tool result contains a title, URL and snippet. Offline HTTP tests run
+as part of the regular Gradle test task.
