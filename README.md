@@ -125,3 +125,20 @@ Run `./gradlew test --tests '*MemoryToolsTest'` for offline checks. After infraU
 run `BURMALDA_DB_TESTS=true ./gradlew test --tests '*PostgresMemoryTest'` to
 exercise real pgvector search, cross-session recall, duplicate saves and deletion
 with a local fake embedding endpoint.
+
+## GitHub MCP read (ENG-05)
+
+Set `BURMALDA_GITHUB_REPO=timode-6/burmalda` (or your own owner/repo) and
+`GITHUB_MCP_TOKEN` in the root .env. Use a fine-grained GitHub token restricted to
+the selected repository with Contents read access. Pull the official local server
+once with `docker pull ghcr.io/github/github-mcp-server`. The app uses the local image,
+passes the token by environment to that server only among its containers, and
+advertises one native tool when both settings are filled.
+
+For the defense, run
+`BURMALDA_TRACE_TOOLS=true ./gradlew --console=plain run -x infraUp --args="Use github_latest_commit to report the current default branch commit SHA and link"`
+after starting the infrastructure. Compare the tool result to the default branch
+on GitHub. The Java client starts the server over stdio, negotiates the protocol,
+pages through tools/list, and invokes list_commits with perPage=1. The repository
+comes from owner configuration. Only the SHA and commit URL return to the model.
+Offline protocol tests use a separate fixture JVM and need no credentials.
