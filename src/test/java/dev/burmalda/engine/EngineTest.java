@@ -43,6 +43,7 @@ class EngineTest {
                     List.of(new ModelGateway.ToolDefinition("list_files", "List files", "{\"type\":\"object\"}")));
             assertEquals(new Message.Assistant("found", List.of()), history.getLast());
             var first = JsonParser.parseString(requests.getFirst()).getAsJsonObject();
+            assertEquals(ContextWindow.fromEnvironment().outputReserve(), first.get("max_tokens").getAsInt());
             var fn = first.getAsJsonArray("tools").get(0).getAsJsonObject().getAsJsonObject("function");
             assertEquals("list_files", fn.get("name").getAsString());
             var followup = JsonParser.parseString(requests.getLast()).getAsJsonObject().getAsJsonArray("messages");

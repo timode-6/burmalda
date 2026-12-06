@@ -10,4 +10,10 @@ public interface ModelGateway {
 
     Reply complete(String instructions, List<Message> history, List<ToolDefinition> tools)
             throws IOException, InterruptedException;
+
+    /** Fakes may ignore the cap. Production adapters transmit it to the proxy. */
+    default Reply complete(String instructions, List<Message> history, List<ToolDefinition> tools, int maxOutputTokens)
+            throws IOException, InterruptedException {
+        return complete(instructions, history, tools);
+    }
 }
