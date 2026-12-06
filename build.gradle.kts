@@ -24,6 +24,8 @@ tasks.withType<JavaCompile>().configureEach {
 dependencies {
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("io.github.cdimascio:dotenv-java:3.2.0")
+    implementation("org.mnode.ical4j:ical4j:4.5.0")
+    implementation("com.google.auth:google-auth-library-oauth2-http:1.58.0")
     implementation(platform("io.opentelemetry:opentelemetry-bom:1.68.0"))
     implementation("io.opentelemetry:opentelemetry-sdk")
     implementation("io.opentelemetry:opentelemetry-exporter-otlp")

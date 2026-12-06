@@ -3,7 +3,7 @@ package dev.burmalda.session;
 import dev.burmalda.contract.Message;
 import dev.burmalda.contract.ModelGateway;
 import dev.burmalda.contract.SessionService;
-import dev.burmalda.engine.AgentLoop;
+import dev.burmalda.contract.TurnHandler;
 import dev.burmalda.observability.Telemetry;
 import java.io.IOException;
 import java.sql.SQLException;
@@ -19,19 +19,19 @@ import java.util.concurrent.CompletionStage;
 public final class DefaultSessionService implements SessionService, AutoCloseable {
     private final SessionStore store;
     private final TaskStore tasks;
-    private final AgentLoop loop;
+    private final TurnHandler loop;
     private final String instructions;
     private final List<ModelGateway.ToolDefinition> tools;
     private final UUID activeSessionId;
     private final TaskWorker worker;
     private final Telemetry telemetry;
 
-    public DefaultSessionService(SessionStore store, TaskStore tasks, AgentLoop loop, String instructions,
+    public DefaultSessionService(SessionStore store, TaskStore tasks, TurnHandler loop, String instructions,
                                  List<ModelGateway.ToolDefinition> tools, Duration pollInterval) throws SQLException {
         this(store, tasks, loop, instructions, tools, pollInterval, Telemetry.noop());
     }
 
-    public DefaultSessionService(SessionStore store, TaskStore tasks, AgentLoop loop, String instructions,
+    public DefaultSessionService(SessionStore store, TaskStore tasks, TurnHandler loop, String instructions,
                                  List<ModelGateway.ToolDefinition> tools, Duration pollInterval, Telemetry telemetry) throws SQLException {
 
         this.store = Objects.requireNonNull(store, "store");
@@ -70,7 +70,7 @@ public final class DefaultSessionService implements SessionService, AutoCloseabl
         int previousSize = history.size();
         history.add(task.message());
 
-        var completed = loop.run(activeSessionId, instructions, history, tools);
+        var completed = loop.run(new TurnHandler.Turn(task.id(), activeSessionId, task.createdAt()), instructions, history, tools);
         try (var saved = telemetry.operation("history.commit")) {
             try { tasks.complete(task, previousSize, completed.subList(previousSize, completed.size())); }
             catch (SQLException | RuntimeException failure) { saved.failed(failure); throw failure; }

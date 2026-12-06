@@ -9,7 +9,11 @@ public record AgentLoop(
         ToolExecutor executor,
         int maxToolRounds,
         ContextWindow context
-) {
+) implements TurnHandler {
+    @Override public List<Message> run(Turn turn, String instructions, List<Message> history,
+                                       List<ModelGateway.ToolDefinition> tools) throws IOException, InterruptedException {
+        return run(turn.sessionId(), instructions, history, tools);
+    }
     public AgentLoop(ModelGateway gateway, ToolExecutor executor, int maxToolRounds) {
         this(gateway, executor, maxToolRounds, ContextWindow.fromEnvironment());
     }

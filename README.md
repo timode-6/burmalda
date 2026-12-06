@@ -1,6 +1,6 @@
 # бурмалда
 
-Personal AI assistant — Module 1. The Docker executor, LiteLLM client, PostgreSQL session service, CLI, owner-only Telegram adapter, persistent task queue, reminders and observability are implemented.
+Personal AI assistant — Module 1. The Docker executor, LiteLLM client, PostgreSQL session service, CLI, owner-only Telegram adapter, persistent task queue, reminders, observability and calendar integrations are implemented.
 
 ## Local development
 
@@ -17,7 +17,7 @@ If Docker is not on PATH, set `BURMALDA_DOCKER_EXECUTABLE` to its full path. The
 
 Set `BURMALDA_DB_PASSWORD` and an application virtual key in `BURMALDA_GATEWAY_KEY` in the root `.env` once. Java reads this file automatically; existing process environment variables override its values. Run `./gradlew --console=plain run` for an interactive chat, or add `--args=workspace-read` / `--args=workspace` to enable read-only / read-write workspace tools. Commands: `/help`, `/session`, `/exit`; end-of-input also exits. Empty lines are skipped, and a failed request does not close the CLI. All modes resume the same PostgreSQL session.
 
-Generate the application virtual key in the local LiteLLM Admin UI, limiting its models to `main` and `fast`, then save the generated key in `.env`. This is a separate key from `LITELLM_MASTER_KEY`; the master key stays in `infra/gateway.env`. See [LiteLLM key management](https://docs.litellm.ai/docs/proxy/virtual_keys).
+Generate the application virtual key in the local LiteLLM Admin UI, limiting its models to `main`, `fast` and `embed`, then save the generated key in `.env`. This is a separate key from `LITELLM_MASTER_KEY`; the master key stays in `infra/gateway.env`. See [LiteLLM key management](https://docs.litellm.ai/docs/proxy/virtual_keys).
 
 Console input/output and the application JVM use UTF-8. In IntelliJ IDEA, set **Settings → Editor → General → Console → Default Encoding → UTF-8** if Russian text is garbled, then restart the Gradle run. This console setting is separate from the source file encoding.
 
@@ -79,6 +79,26 @@ With Telegram configured, start the usual `run` and ask in CLI or Telegram: `Н�
 
 Cancellation stops future occurrences and pending notifications, including retries waiting on Telegram. A notification already being sent may still arrive. Keep the application running for timely delivery; saved overdue reminders resume after startup. Lists show up to 20 active reminders for the current session. Ordinary startup applies the reminder/outbound queue schema and migrates older delivery checkpoints without resetting them.
 
+## Calendars
+
+Google Calendar supports reading and creating events in an owned calendar. The external ICS calendar is read-only; the example configuration uses the public [F1 qualifying/race feed](https://f1calendar.com/). Leave `EXTERNAL_CALENDAR_URL` empty to disable it, or set your own HTTP(S) ICS subscription URL. Subscription URLs stay in configuration, not model arguments.
+
+To connect Google Calendar:
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), enable **Google Calendar API**, configure the OAuth consent screen and add your Google account as a test user if the app is in testing mode.
+2. Create an OAuth client of type **Desktop app**. Save its downloaded JSON as `secrets/google-calendar-client.json` inside the project. This directory is ignored by Git.
+3. Set `PERSONAL_CALENDAR_CREDENTIALS_FILE=./secrets/google-calendar-client.json` in `.env`. Keep `PERSONAL_CALENDAR_ID=primary` and the default token file unless you need another calendar you own.
+4. Run `./gradlew --console=plain run --args=calendar-auth`, open the printed Google authorization link and approve access. The local callback saves a refresh token in `PERSONAL_CALENDAR_TOKEN_FILE`; no authorization code or token enters the chat. Repeat this setup if Google revokes or expires access.
+5. Start the usual `run`. Ask `Что у меня в календаре на этой неделе?`, `Когда ближайшие гонки F1?` or `Создай встречу завтра с 18:00 до 19:00, тренировка`. Google setup is optional; the external calendar works independently.
+
+`calendar_propose_event` only saves a draft. The application displays its title, dates, timezone and location, then waits up to ten minutes for an exact `да` or `нет` from the owner. This works across CLI and Telegram and survives restart. Other input cancels the draft and continues the conversation. Only one draft is pending per session; confirmations are intended for a sequential dialogue, not batches of pre-sent yes/no messages. Approval requires a successfully committed question task and rejects inputs timestamped before that task's completion marker; this is not proof of message delivery. Model/tool text cannot approve writes. `workspace-read` disables calendar proposals and confirmations.
+
+If the write result is uncertain, another `да` checks/retries the same Google event ID rather than generating a new ID. Cancelling an uncertain attempt cannot delete an event Google may already have accepted. Running tasks are never automatically replayed after a crash. Updating/deleting events and inviting attendees are outside this implementation.
+
+Calendar tools use `BURMALDA_TIMEZONE` (default `Europe/Minsk`); ambiguous/nonexistent local times require an explicit offset. All-day end dates are exclusive. Reads cover at most 93 days and return up to 20 events with a bounded JSON result and a `truncated` flag. ICS handles recurrence rules, exclusions, moved instances and cancelled events; second/minute recurrences and overly dense expansions are rejected. Calendar content cannot supply credentials, endpoints or additional timezone-download URLs.
+
+Ordinary startup adds the `calendar_drafts` table without resetting existing data. The context default and Ollama `main`/`fast` routes now use **16384 tokens** to fit the combined tool schemas and calendar results. Update an older explicit `BURMALDA_CONTEXT_TOKENS=4096` in `.env` to `16384`; for another model, keep the application budget within its actual configured context window. Calendar tests use fake Google/OAuth/ICS servers; a live Google demonstration requires your own authorization.
+
 ## Observability
 
 Start the application with the usual `run` command, then open [Jaeger](http://127.0.0.1:16686) and select service `burmalda`. A conversation trace shows acceptance, task execution, model/tool calls and history commit; queue waiting time is the task's `queue_wait_ms` attribute. Telegram delivery continues the saved trace. Local CLI commands also produce traces without calling a model. Search by trace ID or the `task_id` tag to inspect one task. Reminder preparation starts a separate trace linked to its creation; delivery continues that occurrence's trace.
@@ -103,7 +123,7 @@ The gateway budget is 20 USD per calendar month (`max_budget: 20`, `budget_durat
 
 ## Status
 
-PLAT-01: isolated Bash/PowerShell execution, gateway authentication, native tool calling and monthly budget are verified. ENG-02 workspace tools are connected through the PLAT-02 PostgreSQL session service. PLAT-03 includes the durable queue with database reconnection, reminders, JSON logs and Jaeger tracing. Latest `build`: 121 tests passed, 13 skipped with PostgreSQL checks enabled and Docker tests disabled; real Java trace export and storage after Jaeger recreation were verified earlier. CLI and Telegram are implemented; a live owner demo is separate from the automated fake-model/API checks. The `embed` route supports persistent owner memory. See `docs/backlog.md` and `docs/rubric-evidence.md`.
+PLAT-01: isolated Bash/PowerShell execution, gateway authentication, native tool calling and monthly budget are verified. ENG-02 workspace tools are connected through the PLAT-02 PostgreSQL session service. PLAT-03 includes the durable queue with database reconnection, reminders, JSON logs and Jaeger tracing. PLAT-04 implements Google Calendar read/create with owner approval and an external read-only ICS calendar; live Google authorization/demo remains pending. Latest `build` after ENG-05 integration: 142 tests passed, 13 skipped with PostgreSQL checks enabled and Docker tests disabled; real Java trace export and storage after Jaeger recreation were verified earlier. CLI and Telegram are implemented; a live owner demo is separate from the automated fake-model/API checks. The `embed` route supports persistent owner memory. See `docs/backlog.md` and `docs/rubric-evidence.md`.
 
 ## Persistent owner memory
 
