@@ -24,9 +24,13 @@ tasks.withType<JavaCompile>().configureEach {
 dependencies {
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("io.github.cdimascio:dotenv-java:3.2.0")
+    implementation(platform("io.opentelemetry:opentelemetry-bom:1.68.0"))
+    implementation("io.opentelemetry:opentelemetry-sdk")
+    implementation("io.opentelemetry:opentelemetry-exporter-otlp")
     runtimeOnly("org.postgresql:postgresql:42.7.15")
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
+    testImplementation("io.opentelemetry:opentelemetry-sdk-testing")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -62,7 +66,7 @@ val buildSandboxImage by tasks.registering(Exec::class) {
 
 val infraUp by tasks.registering(Exec::class) {
     group = "application"
-    description = "Start PostgreSQL and LiteLLM and wait for readiness."
+    description = "Start PostgreSQL, LiteLLM and Jaeger; wait for database and gateway readiness."
     dependsOn(buildSandboxImage)
     workingDir(rootDir)
     environment(pathVariable, dockerPath.get())

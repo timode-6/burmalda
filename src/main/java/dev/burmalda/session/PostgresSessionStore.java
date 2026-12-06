@@ -94,8 +94,7 @@ public final class PostgresSessionStore implements SessionStore {
             connection.setAutoCommit(false);
 
             try {
-                verifyHistoryVersion(connection, session, expectedSize);
-                insertMessages(connection, session, expectedSize, additions);
+                appendMessages(connection, session, expectedSize, additions);
                 connection.commit();
             } catch (SQLException | RuntimeException failure) {
                 try {
@@ -109,8 +108,15 @@ public final class PostgresSessionStore implements SessionStore {
         }
     }
 
-    private Connection connect() throws SQLException {
+    Connection connect() throws SQLException {
         return DriverManager.getConnection(url, user, password);
+    }
+
+    /** Allows the queue to commit history and task completion in the same transaction. */
+    static void appendMessages(Connection connection, UUID session, int expectedSize,
+                               List<Message> messages) throws SQLException {
+        verifyHistoryVersion(connection, session, expectedSize);
+        insertMessages(connection, session, expectedSize, messages);
     }
 
     private static void verifyHistoryVersion(Connection connection, UUID session, int expectedSize) throws SQLException {

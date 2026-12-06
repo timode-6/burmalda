@@ -1,5 +1,6 @@
 package dev.burmalda.session;
 
+import dev.burmalda.config.ApplicationEnvironment;
 import dev.burmalda.contract.Message;
 import dev.burmalda.contract.ModelGateway;
 import dev.burmalda.contract.SessionService.Channel;
@@ -9,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -21,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class PostgresSessionStoreTest {
     @Test
     void restoresTheConversationAndRollsBackFailedAppends() throws Exception {
-        var env = System.getenv();
+        var env = ApplicationEnvironment.load();
         String baseUrl = env.getOrDefault("BURMALDA_DB_URL", "jdbc:postgresql://127.0.0.1:5432/burmalda");
         String user = env.getOrDefault("BURMALDA_DB_USER", "burmalda");
         String password = env.get("BURMALDA_DB_PASSWORD");
@@ -50,7 +52,8 @@ class PostgresSessionStoreTest {
                     return new ModelGateway.Reply(new Message.Assistant("continued", List.of()), 1, 1);
                 };
                 var loop = new AgentLoop(gateway, (id, request) -> request.result(false, "No tools"), 0);
-                try (var service = new DefaultSessionService(restarted, loop, "", List.of())) {
+                try (var service = new DefaultSessionService(restarted, new PostgresTaskStore(restarted),
+                        loop, "", List.of(), Duration.ofMillis(10))) {
                     assertEquals(session, service.activeSession());
                     assertEquals("continued", service.submit(session, Channel.TELEGRAM,
                             new Message.User("second")).toCompletableFuture().get(5, TimeUnit.SECONDS));

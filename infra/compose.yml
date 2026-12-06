@@ -66,6 +66,19 @@ services:
       start_period: 30s
     restart: unless-stopped
 
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    command: ["--config", "/etc/jaeger/config.yml"]
+    environment:
+      OTEL_TRACES_EXPORTER: none
+    volumes:
+      - ./jaeger.yml:/etc/jaeger/config.yml:ro
+      - trace-data:/tmp
+    ports:
+      - "127.0.0.1:16686:16686"
+      - "127.0.0.1:4318:4318"
+    restart: unless-stopped
+
   # Build target only. The executor creates a separate container for every command.
   sandbox-image:
     profiles: ["build"]
@@ -80,3 +93,4 @@ services:
 
 volumes:
   gateway-db:
+  trace-data:

@@ -1,0 +1,36 @@
+[
+  {
+    "name": "current_time",
+    "description": "Get the current local date, time and owner timezone. Call this before interpreting relative dates such as tomorrow.",
+    "parameters": {"type": "object", "properties": {}, "additionalProperties": false}
+  },
+  {
+    "name": "create_reminder",
+    "description": "Save a reminder for the owner and deliver it through Telegram at the chosen time. Use a future local ISO date-time in the timezone returned by current_time. Ambiguous clock-change times must be clarified.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "text": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "at": {"type": "string", "description": "Local date-time without offset, using YYYY-MM-DDTHH:mm:ss in the configured timezone"},
+        "recurrence": {"type": "string", "enum": ["ONCE", "DAILY", "WEEKLY"], "default": "ONCE"}
+      },
+      "required": ["text", "at"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_reminders",
+    "description": "List up to 20 active reminders for the current session, ordered by next delivery time. Text previews are limited to 128 characters.",
+    "parameters": {"type": "object", "properties": {}, "additionalProperties": false}
+  },
+  {
+    "name": "cancel_reminder",
+    "description": "Cancel a reminder by the UUID returned by create_reminder or list_reminders. Stops future occurrences and pending notifications. A notification already being delivered may still arrive.",
+    "parameters": {
+      "type": "object",
+      "properties": {"id": {"type": "string", "format": "uuid"}},
+      "required": ["id"],
+      "additionalProperties": false
+    }
+  }
+]
