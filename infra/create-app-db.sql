@@ -18,6 +18,9 @@ WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'burmalda')
 REVOKE ALL ON DATABASE burmalda FROM PUBLIC;
 
 \connect burmalda
+CREATE SCHEMA IF NOT EXISTS memory_ext;
+CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA memory_ext;
+GRANT USAGE ON SCHEMA memory_ext TO burmalda;
 SET ROLE burmalda;
 
 BEGIN;
@@ -130,6 +133,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS telegram_update_delivery ON public.telegram_up
 INSERT INTO public.telegram_deliveries (id, bot_id, owner_id, task_id, reply, sent_chars, delivered_at)
     SELECT delivery_id, bot_id, owner_id, task_id, reply, sent_chars, delivered_at
     FROM public.telegram_updates ON CONFLICT (id) DO NOTHING;
+
+-- One owner per deployment. Memory outlives individual conversations.
+CREATE TABLE IF NOT EXISTS public.memories (
+    id UUID PRIMARY KEY,
+    fact TEXT NOT NULL CHECK (length(fact) BETWEEN 1 AND 512),
+    model TEXT NOT NULL,
+    embedding memory_ext.vector NOT NULL,
+    UNIQUE (model, fact)
+);
 
 COMMIT;
 RESET ROLE;

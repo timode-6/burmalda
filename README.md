@@ -103,4 +103,25 @@ The gateway budget is 20 USD per calendar month (`max_budget: 20`, `budget_durat
 
 ## Status
 
-PLAT-01: isolated Bash/PowerShell execution, gateway authentication, native tool calling and monthly budget are verified. ENG-02 workspace tools are connected through the PLAT-02 PostgreSQL session service. PLAT-03 includes the durable queue with database reconnection, reminders, JSON logs and Jaeger tracing. Latest `build`: 121 tests passed, 13 skipped with PostgreSQL checks enabled and Docker tests disabled; real Java trace export and storage after Jaeger recreation were verified earlier. CLI and Telegram are implemented; a live owner demo is separate from the automated fake-model/API checks. The `embed` route belongs to memory integration. See `docs/backlog.md` and `docs/rubric-evidence.md`.
+PLAT-01: isolated Bash/PowerShell execution, gateway authentication, native tool calling and monthly budget are verified. ENG-02 workspace tools are connected through the PLAT-02 PostgreSQL session service. PLAT-03 includes the durable queue with database reconnection, reminders, JSON logs and Jaeger tracing. Latest `build`: 121 tests passed, 13 skipped with PostgreSQL checks enabled and Docker tests disabled; real Java trace export and storage after Jaeger recreation were verified earlier. CLI and Telegram are implemented; a live owner demo is separate from the automated fake-model/API checks. The `embed` route supports persistent owner memory. See `docs/backlog.md` and `docs/rubric-evidence.md`.
+
+## Persistent owner memory
+
+Pull the embedding model on the Ollama instance used by LiteLLM. For the standalone
+Docker container used in the demo, run `docker exec burmalda-ollama ollama pull nomic-embed-text`.
+The application virtual key needs access to both `main` and `embed`. A key issued
+only for `main` must be updated or replaced. Apply the Compose and database
+initialization changes with `./gradlew infraUp` before using memory. The database
+uses PostgreSQL 17 with pgvector and the existing gateway database volume.
+
+In CLI or Telegram, ask to remember a fact, recall it using a related query,
+then forget it by its returned UUID. Recall ranks up to three saved facts by
+cosine distance. Both channels use the single owner's memory across sessions.
+The application writes and deletes memories in response to explicit requests.
+Workspace-read mode advertises recall only among the memory tools. Forgetting a
+fact deletes its vector-store entry; conversation transcripts have their own lifecycle.
+
+Run `./gradlew test --tests '*MemoryToolsTest'` for offline checks. After infraUp,
+run `BURMALDA_DB_TESTS=true ./gradlew test --tests '*PostgresMemoryTest'` to
+exercise real pgvector search, cross-session recall, duplicate saves and deletion
+with a local fake embedding endpoint.

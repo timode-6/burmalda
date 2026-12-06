@@ -10,7 +10,12 @@ model_list:
       model: ollama_chat/qwen2.5:7b
       api_base: os.environ/OLLAMA_API_BASE
 
-# Add embed when the memory component selects an embedding model.
+  - model_name: embed
+    litellm_params:
+      model: ollama/nomic-embed-text
+      api_base: os.environ/OLLAMA_API_BASE
+    model_info:
+      mode: embedding
 # Cloud provider keys belong in gateway.env; reference them as os.environ/ANTHROPIC_API_KEY.
 
 general_settings:

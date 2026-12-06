@@ -2,7 +2,7 @@ name: burmalda
 
 services:
   postgres:
-    image: postgres:17
+    image: pgvector/pgvector:pg17-trixie
     environment:
       POSTGRES_DB: litellm
       POSTGRES_USER: litellm
