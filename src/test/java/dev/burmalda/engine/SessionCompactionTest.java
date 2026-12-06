@@ -4,7 +4,9 @@ import dev.burmalda.contract.Message;
 import dev.burmalda.contract.ModelGateway;
 import dev.burmalda.contract.SessionService.Channel;
 import dev.burmalda.session.DefaultSessionService;
+import dev.burmalda.session.InMemoryTaskStore;
 import dev.burmalda.session.SessionStore;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -42,8 +44,9 @@ class SessionCompactionTest {
         };
         var loop = new AgentLoop(gateway, (session, call) -> { throw new AssertionError(); },
                 0, new ContextWindow(1100, 150));
+        var tasks = new InMemoryTaskStore(store);
         for (Channel channel : List.of(Channel.TELEGRAM, Channel.CLI)) {
-            try (var service = new DefaultSessionService(store, loop, "Answer the owner", List.of())) {
+            try (var service = new DefaultSessionService(store, tasks, loop, "Answer the owner", List.of(), Duration.ofMillis(10))) {
                 for (int i = 0; i < 6; i++) {
                     var input = new Message.User(channel + " " + i + " Florence".repeat(18));
                     var answer = service.submit(id, channel, input).toCompletableFuture().get(5, TimeUnit.SECONDS);
