@@ -28,6 +28,7 @@ final class ContextExample {
                 }
             }
             if (tools.isEmpty()) {
+                check(history.getLast() instanceof Message.User prompt && prompt.text().contains("summary"));
                 summaries[0]++;
                 return new ModelGateway.Reply(new Message.Assistant("archived file facts", List.of()), 0, 0);
             }

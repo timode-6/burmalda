@@ -15,7 +15,14 @@ public final class LiteLlmGateway implements ModelGateway {
     private final String key;
     private final String model;
 
+    private final Duration requestTimeout;
+
     public LiteLlmGateway(String proxyBase, String key, String model) {
+        this(proxyBase, key, model, Duration.ofSeconds(60));
+    }
+
+    private LiteLlmGateway(String proxyBase, String key, String model, Duration requestTimeout) {
+        this.requestTimeout = requestTimeout;
         this.endpoint = URI.create(proxyBase.replaceFirst("/+$", "") + "/chat/completions");
         this.key = key;
         this.model = Objects.requireNonNull(model);
@@ -23,8 +30,10 @@ public final class LiteLlmGateway implements ModelGateway {
 
     public static LiteLlmGateway fromEnvironment() {
         var env = ApplicationEnvironment.load();
+        int seconds = Integer.parseInt(env.getOrDefault("BURMALDA_GATEWAY_TIMEOUT_SECONDS", "60"));
+        if (seconds < 1) throw new IllegalArgumentException("Gateway timeout must be positive");
         return new LiteLlmGateway(env.getOrDefault("BURMALDA_GATEWAY_URL", "http://127.0.0.1:4000"),
-                env.get("BURMALDA_GATEWAY_KEY"), env.getOrDefault("BURMALDA_MAIN_MODEL", "main"));
+                env.get("BURMALDA_GATEWAY_KEY"), env.getOrDefault("BURMALDA_MAIN_MODEL", "main"), Duration.ofSeconds(seconds));
     }
 
     @Override
@@ -52,7 +61,7 @@ public final class LiteLlmGateway implements ModelGateway {
             definitions.add(function(fn));
         }
         if (!definitions.isEmpty()) body.add("tools", definitions);
-        var request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(60))
+        var request = HttpRequest.newBuilder(endpoint).timeout(requestTimeout)
                 .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body.toString()));
         if (key != null && !key.isBlank()) request.header("Authorization", "Bearer " + key);
         var response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
