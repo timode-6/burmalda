@@ -57,8 +57,8 @@ Targets, not guarantees. A = engine; B = platform; release is joint. Confirm ass
 - [ ] Demonstrate real GitHub MCP read with controlled credentials
 
 ## PLAT-04 — Personal and external calendars
-- [ ] Personal calendar read/write with approval
-- [ ] External ICS schedule read-only
+- [x] Google Calendar read/create with persisted owner approval across CLI and Telegram; fake OAuth/API and PostgreSQL checks (live owner authorization/demo pending)
+- [x] Read-only external ICS schedule, bounded recurrence expansion and timezone handling; fake-HTTP checks, configurable public F1 feed
 
 ## ENG-06 — Web search tool
 - [ ] Search results with titles, URLs and snippets; bounded untrusted output

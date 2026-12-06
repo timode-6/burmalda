@@ -5,10 +5,12 @@ model_list:
     litellm_params:
       model: ollama_chat/qwen2.5:7b
       api_base: os.environ/OLLAMA_API_BASE
+      num_ctx: 16384
   - model_name: fast
     litellm_params:
       model: ollama_chat/qwen2.5:7b
       api_base: os.environ/OLLAMA_API_BASE
+      num_ctx: 16384
 
   - model_name: embed
     litellm_params:

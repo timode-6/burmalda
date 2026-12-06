@@ -143,5 +143,18 @@ CREATE TABLE IF NOT EXISTS public.memories (
     UNIQUE (model, fact)
 );
 
+CREATE TABLE IF NOT EXISTS public.calendar_drafts (
+    session_id UUID PRIMARY KEY REFERENCES public.sessions (id),
+    id UUID NOT NULL UNIQUE,
+    title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 200),
+    starts_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL,
+    all_day BOOLEAN NOT NULL,
+    location TEXT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('DRAFT','WAITING','APPLYING','APPLIED')),
+    origin_task_id UUID REFERENCES public.tasks (id)
+);
+
 COMMIT;
 RESET ROLE;
