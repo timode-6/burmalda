@@ -33,11 +33,22 @@ public record AgentLoop(
         var allowed = new HashSet<String>();
         tools.forEach(tool -> allowed.add(tool.name()));
         for (int round = 0; ; round++) {
-            view = new ArrayList<>(context.prepare(gateway, instructions, view, tools));
-            var answer = gateway.complete(instructions, List.copyOf(view), tools, context.outputReserve()).message();
+            // After a tool round, a final text answer can use the space occupied by tool schemas.
+            var offered = tools;
+            if (round > 0) {
+                int start = view.size() - 1;
+                while (start > 0 && !(view.get(start) instanceof Message.User)) start--;
+                var active = view.subList(start, view.size());
+                if (ContextWindow.estimate(instructions, active, tools) > context.tokens() - context.outputReserve()) {
+                    offered = List.of();
+                }
+            }
+            view = new ArrayList<>(context.prepare(gateway, instructions, view, offered));
+            var answer = gateway.complete(instructions, List.copyOf(view), offered, context.outputReserve()).message();
             view.add(answer);
             messages.add(answer);
             if (answer.calls().isEmpty()) return List.copyOf(messages);
+            if (offered.isEmpty()) throw new IOException("Unexpected tool call with no tools offered");
             if (round >= maxToolRounds) throw new IOException("Tool round limit reached");
             var ids = new HashSet<String>();
             for (var call : answer.calls()) {
