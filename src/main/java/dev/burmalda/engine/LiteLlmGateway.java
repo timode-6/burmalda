@@ -30,7 +30,14 @@ public final class LiteLlmGateway implements ModelGateway {
     @Override
     public Reply complete(String instructions, List<Message> history, List<ToolDefinition> tools)
             throws IOException, InterruptedException {
+        return complete(instructions, history, tools, ContextWindow.fromEnvironment().outputReserve());
+    }
+
+    @Override
+    public Reply complete(String instructions, List<Message> history, List<ToolDefinition> tools, int maxOutputTokens)
+            throws IOException, InterruptedException {
         var body = new JsonObject();
+        body.addProperty("max_tokens", maxOutputTokens);
         body.addProperty("model", model);
         var messages = new JsonArray();
         if (!instructions.isBlank()) messages.add(message("system", instructions));
