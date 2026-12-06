@@ -4,6 +4,12 @@ import dev.burmalda.channel.TelegramStore.Update;
 import dev.burmalda.contract.Message;
 import dev.burmalda.contract.ModelGateway;
 import dev.burmalda.contract.SessionService.Channel;
+import dev.burmalda.observability.Telemetry;
+import dev.burmalda.observability.EventLog;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
+import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
+import java.util.Map;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
@@ -16,6 +22,29 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Real PostgreSQL with isolated schemas and fake models, never the owner's queue/history. */
 @EnabledIfEnvironmentVariable(named = "BURMALDA_DB_TESTS", matches = "true")
 class PostgresTaskStoreTest {
+    @Test
+    void persistsTracingFromTelegramAcceptanceThroughQueueRestartToSavedDelivery() throws Exception {
+        try (var db = new PostgresTestDatabase(); var provider = SdkTracerProvider.builder()
+                .addSpanProcessor(SimpleSpanProcessor.create(InMemorySpanExporter.create())).build();
+             var telemetry = new Telemetry(provider.get("test"), EventLog.disabled())) {
+            var inbox = new PostgresTelegramStore(db.sessions, telemetry);
+            inbox.accept(new Update(123, 456, 1), db.session, new Message.User("synthetic trace fixture"));
+            String completedParent;
+            try (var restarted = new PostgresTaskStore(db.sessions)) {
+                restarted.start(db.session);
+                var task = restarted.claimNext().orElseThrow();
+                assertFalse(task.traceParent().isBlank());
+                var processing = telemetry.resume("task.execute", task.traceParent(), Map.of("task_id", task.id()));
+                try (processing) {
+                    completedParent = Telemetry.currentParent();
+                    restarted.complete(task, 0, List.of(task.message(), reply("done").message()));
+                }
+            }
+            var restoredDelivery = new PostgresTelegramStore(db.sessions).nextDelivery(123, 456).orElseThrow();
+            assertEquals(completedParent, restoredDelivery.traceParent());
+        }
+    }
+
     @Test
     void telegramDeduplicatesInputAndRestoresDeliveryProgressAcrossStoreInstances() throws Exception {
         try (var db = new PostgresTestDatabase(); var tasks = new PostgresTaskStore(db.sessions)) {
@@ -160,8 +189,10 @@ class PostgresTaskStoreTest {
                 assertEquals(Task.Status.RUNNING, db.status(first));
             }
             try (var restarted = new PostgresTaskStore(db.sessions)) {
-                restarted.start(db.session);
+                assertEquals(List.of(first.id()), restarted.start(db.session));
                 assertEquals(Task.Status.INTERRUPTED, db.status(first));
+                restarted.close();
+                assertEquals(List.of(first.id()), restarted.start(db.session));
                 assertEquals(second, restarted.claimNext().orElseThrow());
                 restarted.fail(second);
                 assertEquals(Task.Status.FAILED, db.status(second));

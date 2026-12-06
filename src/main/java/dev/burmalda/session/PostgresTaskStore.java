@@ -3,9 +3,13 @@ package dev.burmalda.session;
 import com.google.gson.Gson;
 import dev.burmalda.contract.Message;
 import dev.burmalda.contract.SessionService.Channel;
+import dev.burmalda.observability.Telemetry;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.ArrayList;
 import java.util.Optional;
 import java.util.Objects;
 import java.util.UUID;
@@ -21,7 +25,7 @@ public final class PostgresTaskStore implements TaskStore {
         this.sessions = Objects.requireNonNull(sessions, "sessions");
     }
 
-    @Override public void start(UUID session) throws SQLException {
+    @Override public List<UUID> start(UUID session) throws SQLException {
         if (workerConnection != null) throw new IllegalStateException("Task store already started");
         workerConnection = sessions.connect();
         sessionId = session;
@@ -40,6 +44,16 @@ public final class PostgresTaskStore implements TaskStore {
                 recovery.setObject(2, sessionId);
                 recovery.setString(3, Task.Status.RUNNING.name());
                 recovery.executeUpdate();
+            }
+            // Include earlier interruptions too: the previous recovery may have committed before losing its reply.
+            try (var query = workerConnection.prepareStatement("SELECT id FROM tasks WHERE session_id = ? AND status = ?")) {
+                query.setObject(1, sessionId);
+                query.setString(2, Task.Status.INTERRUPTED.name());
+                var interrupted = new ArrayList<UUID>();
+                try (var rows = query.executeQuery()) {
+                    while (rows.next()) interrupted.add(rows.getObject("id", UUID.class));
+                }
+                return List.copyOf(interrupted);
             }
         } catch (SQLException | RuntimeException failure) {
             try { close(); } catch (SQLException cleanup) { failure.addSuppressed(cleanup); }
@@ -66,11 +80,13 @@ public final class PostgresTaskStore implements TaskStore {
             }
         }
         try (var insert = connection.prepareStatement(
-                "INSERT INTO tasks (id, session_id, channel, message) VALUES (?, ?, ?, ?::json)")) {
+                "INSERT INTO tasks (id, session_id, channel, message, trace_parent, created_at) VALUES (?, ?, ?, ?::json, ?, ?)")) {
             insert.setObject(1, task.id());
             insert.setObject(2, task.sessionId());
             insert.setString(3, task.channel().name());
             insert.setString(4, JSON.toJson(task.message()));
+            insert.setString(5, task.traceParent());
+            insert.setObject(6, task.createdAt().atOffset(ZoneOffset.UTC));
             insert.executeUpdate();
         }
     }
@@ -80,7 +96,7 @@ public final class PostgresTaskStore implements TaskStore {
                 UPDATE tasks SET status = ? WHERE id = (
                     SELECT id FROM tasks WHERE session_id = ? AND status = ?
                     ORDER BY position LIMIT 1 FOR UPDATE SKIP LOCKED
-                ) RETURNING id, channel, message
+                ) RETURNING id, channel, message, trace_parent, created_at
                 """)) {
             claim.setString(1, Task.Status.RUNNING.name());
             claim.setObject(2, sessionId);
@@ -88,7 +104,8 @@ public final class PostgresTaskStore implements TaskStore {
             try (var rows = claim.executeQuery()) {
                 if (!rows.next()) return Optional.empty();
                 return Optional.of(new Task(rows.getObject("id", UUID.class), sessionId,
-                        Channel.valueOf(rows.getString("channel")), JSON.fromJson(rows.getString("message"), Message.User.class)));
+                        Channel.valueOf(rows.getString("channel")), JSON.fromJson(rows.getString("message"), Message.User.class),
+                        rows.getString("trace_parent"), rows.getObject("created_at", OffsetDateTime.class).toInstant()));
             }
         }
     }
@@ -102,14 +119,15 @@ public final class PostgresTaskStore implements TaskStore {
         try {
             // Update first to reject stale completions; a failed history append rolls this back too.
             try (var done = workerConnection.prepareStatement("""
-                    UPDATE tasks SET status = ?, result = ?::json, finished_at = CURRENT_TIMESTAMP
+                    UPDATE tasks SET status = ?, result = ?::json, finished_at = CURRENT_TIMESTAMP, trace_parent = ?
                     WHERE id = ? AND session_id = ? AND status = ?
                     """)) {
                 done.setString(1, Task.Status.SUCCEEDED.name());
                 done.setString(2, JSON.toJson(reply.text()));
-                done.setObject(3, task.id());
-                done.setObject(4, sessionId);
-                done.setString(5, Task.Status.RUNNING.name());
+                done.setString(3, Telemetry.currentParent());
+                done.setObject(4, task.id());
+                done.setObject(5, sessionId);
+                done.setString(6, Task.Status.RUNNING.name());
                 if (done.executeUpdate() != 1) throw new SQLException("Task is no longer running");
             }
             PostgresSessionStore.appendMessages(workerConnection, sessionId, expectedHistorySize, additions);
@@ -124,21 +142,21 @@ public final class PostgresTaskStore implements TaskStore {
 
     @Override public void fail(Task task) throws SQLException {
         try (var failed = workerConnection.prepareStatement("""
-                UPDATE tasks SET status = ?, finished_at = CURRENT_TIMESTAMP
+                UPDATE tasks SET status = ?, finished_at = CURRENT_TIMESTAMP, trace_parent = ?
                 WHERE id = ? AND session_id = ? AND status = ?
                 """)) {
             failed.setString(1, Task.Status.FAILED.name());
-            failed.setObject(2, task.id());
-            failed.setObject(3, sessionId);
-            failed.setString(4, Task.Status.RUNNING.name());
+            failed.setString(2, Telemetry.currentParent());
+            failed.setObject(3, task.id());
+            failed.setObject(4, sessionId);
+            failed.setString(5, Task.Status.RUNNING.name());
             if (failed.executeUpdate() != 1) throw new SQLException("Task is no longer running");
         }
     }
 
     @Override public void close() throws SQLException {
-        if (workerConnection != null) {
-            workerConnection.close();
-            workerConnection = null;
-        }
+        var connection = workerConnection;
+        workerConnection = null;
+        if (connection != null) connection.close();
     }
 }

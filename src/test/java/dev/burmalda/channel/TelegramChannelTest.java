@@ -74,7 +74,8 @@ class TelegramChannelTest {
             server.updates.add(otherUpdate);
 
             assertEquals(10, channel.pollOnce());
-            while (channel.deliverOnce()) { /* Drain ready replies. */ }
+            for (int reply = 0; reply < 4; reply++) assertTrue(channel.deliverOnce());
+            assertFalse(channel.deliverOnce());
             assertEquals(List.of(new Message.User("  Привет!  ")), service.received);
             assertEquals(4, server.sent.size());
             assertTrue(server.sent.get(1).get("text").getAsString().contains(service.session.toString()));
@@ -292,6 +293,37 @@ class TelegramChannelTest {
         }
     }
 
+    @Test
+    void closingWakesALongRateLimitWaitEvenForAnExternalCaller() throws Exception {
+        var service = new FakeService();
+        try (var server = new FakeTelegram(); var channel = server.channel(service)) {
+            server.firstSendError = 429;
+            server.retryAfterSeconds = 3600;
+            server.updates.add(update(1, OWNER, OWNER, "private", "retry later"));
+            channel.pollOnce();
+            var delivery = CompletableFuture.supplyAsync(() -> {
+                try { channel.deliverOnce(); return null; }
+                catch (InterruptedException stopped) { return stopped; }
+                catch (Exception failure) { throw new java.util.concurrent.CompletionException(failure); }
+            });
+            assertTrue(server.sendFailed.await(3, TimeUnit.SECONDS));
+            channel.close();
+            assertInstanceOf(InterruptedException.class, delivery.get(3, TimeUnit.SECONDS));
+            assertEquals(1, server.sent.size());
+        }
+    }
+
+    @Test
+    void rejectsMalformedUpdatesWithoutSubmittingMessages() throws Exception {
+        var service = new FakeService();
+        try (var server = new FakeTelegram(); var channel = server.channel(service)) {
+            server.invalidUpdates = true;
+            var failure = assertThrows(java.io.IOException.class, channel::pollOnce);
+            assertEquals("Invalid Telegram updates response", failure.getMessage());
+            assertTrue(service.received.isEmpty());
+        }
+    }
+
     private static JsonObject update(long id, long sender, long chat, String type, String text) {
         var update = new JsonObject();
         update.addProperty("update_id", id);
@@ -343,6 +375,9 @@ class TelegramChannelTest {
         private int firstSendError;
         private int failSendNumber = 1;
         private boolean cancelOnFailure;
+        private int retryAfterSeconds = 1;
+        private final CountDownLatch sendFailed = new CountDownLatch(1);
+        private boolean invalidUpdates;
         private FakeInbox inbox;
 
         FakeTelegram() throws Exception {
@@ -354,13 +389,15 @@ class TelegramChannelTest {
                     if (poll) polls.add(body); else sent.add(body);
                     boolean failed = !poll && firstSendError != 0 && sent.size() == failSendNumber;
                     if (failed && cancelOnFailure) inbox.cancelAll();
+                    String result = poll && !invalidUpdates ? updates.toString() : "{}";
                     String response = failed ? """
                             {"ok":false,"error_code":%d,"description":"private-server-response",
-                             "parameters":{"retry_after":1}}
-                            """.formatted(firstSendError) : "{\"ok\":true,\"result\":" + (poll ? updates : "{}") + "}";
+                             "parameters":{"retry_after":%d}}
+                            """.formatted(firstSendError, retryAfterSeconds) : "{\"ok\":true,\"result\":" + result + "}";
                     var bytes = response.getBytes(StandardCharsets.UTF_8);
                     exchange.sendResponseHeaders(failed ? firstSendError : 200, bytes.length);
                     exchange.getResponseBody().write(bytes);
+                    if (failed) sendFailed.countDown();
                 }
             });
             server.start();

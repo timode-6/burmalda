@@ -9,7 +9,11 @@ import java.util.UUID;
 /** Durable Telegram receipts and delivery progress, backed by the common conversation queue. */
 public interface TelegramStore {
     record Update(long botId, long ownerId, long updateId) {}
-    record Delivery(UUID id, long botId, long ownerId, Task.Status status, String text, int sentChars) {}
+    record Delivery(UUID id, long botId, long ownerId, Task.Status status, String text, int sentChars, String traceParent) {
+        public Delivery(UUID id, long botId, long ownerId, Task.Status status, String text, int sentChars) {
+            this(id, botId, ownerId, status, text, sentChars, "");
+        }
+    }
 
     long offset(long botId) throws SQLException;
     void accept(Update update, UUID sessionId, Message.User message) throws SQLException;

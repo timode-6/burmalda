@@ -4,6 +4,7 @@ import dev.burmalda.contract.Message;
 import dev.burmalda.contract.ModelGateway;
 import dev.burmalda.contract.SessionService;
 import dev.burmalda.engine.AgentLoop;
+import dev.burmalda.observability.Telemetry;
 import java.io.IOException;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -23,20 +24,28 @@ public final class DefaultSessionService implements SessionService, AutoCloseabl
     private final List<ModelGateway.ToolDefinition> tools;
     private final UUID activeSessionId;
     private final TaskWorker worker;
+    private final Telemetry telemetry;
 
     public DefaultSessionService(SessionStore store, TaskStore tasks, AgentLoop loop, String instructions,
                                  List<ModelGateway.ToolDefinition> tools, Duration pollInterval) throws SQLException {
+        this(store, tasks, loop, instructions, tools, pollInterval, Telemetry.noop());
+    }
+
+    public DefaultSessionService(SessionStore store, TaskStore tasks, AgentLoop loop, String instructions,
+                                 List<ModelGateway.ToolDefinition> tools, Duration pollInterval, Telemetry telemetry) throws SQLException {
 
         this.store = Objects.requireNonNull(store, "store");
         this.tasks = Objects.requireNonNull(tasks, "tasks");
         this.loop = Objects.requireNonNull(loop, "loop");
         this.instructions = Objects.requireNonNull(instructions, "instructions");
         this.tools = List.copyOf(tools);
+        this.telemetry = telemetry;
+
         if (pollInterval.toMillis() < 1) throw new IllegalArgumentException("Queue poll interval must be positive");
 
         activeSessionId = store.getOrCreateActiveSession();
         tasks.start(activeSessionId);
-        worker = new TaskWorker(tasks, this::processTask, pollInterval);
+        worker = new TaskWorker(tasks, this::processTask, pollInterval, telemetry, activeSessionId);
         worker.start();
     }
 
@@ -62,7 +71,10 @@ public final class DefaultSessionService implements SessionService, AutoCloseabl
         history.add(task.message());
 
         var completed = loop.run(activeSessionId, instructions, history, tools);
-        tasks.complete(task, previousSize, completed.subList(previousSize, completed.size()));
+        try (var saved = telemetry.operation("history.commit")) {
+            try { tasks.complete(task, previousSize, completed.subList(previousSize, completed.size())); }
+            catch (SQLException | RuntimeException failure) { saved.failed(failure); throw failure; }
+        }
         return ((Message.Assistant) completed.getLast()).text();
     }
 

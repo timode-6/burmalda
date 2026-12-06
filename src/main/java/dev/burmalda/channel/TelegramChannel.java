@@ -5,12 +5,16 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.burmalda.contract.Message;
 import dev.burmalda.contract.SessionService;
+import dev.burmalda.observability.Telemetry;
+import dev.burmalda.observability.EventLog;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /** Private owner-only chat; history and turn ordering belong to the shared SessionService. */
 public final class TelegramChannel implements AutoCloseable {
@@ -18,6 +22,7 @@ public final class TelegramChannel implements AutoCloseable {
     private static final String MESSAGE = "message";
     private static final String TEXT = "text";
     private final SessionService service;
+    private final Telemetry telemetry;
     private final TelegramStore store;
     private final TelegramApi api;
     private final long botId;
@@ -26,11 +31,18 @@ public final class TelegramChannel implements AutoCloseable {
     private final long pollMillis;
     private final Thread poller;
     private final Thread sender;
+    private final CountDownLatch stopped = new CountDownLatch(1);
     private volatile boolean closing;
 
     TelegramChannel(SessionService service, TelegramStore store, TelegramApi api,
                     long botId, long ownerId, PrintWriter errors, Duration pollInterval) {
+        this(service, store, api, botId, ownerId, errors, pollInterval, Telemetry.noop());
+    }
+
+    TelegramChannel(SessionService service, TelegramStore store, TelegramApi api,
+                    long botId, long ownerId, PrintWriter errors, Duration pollInterval, Telemetry telemetry) {
         this.service = service;
+        this.telemetry = telemetry;
         this.store = store;
         this.api = api;
         this.botId = botId;
@@ -38,8 +50,8 @@ public final class TelegramChannel implements AutoCloseable {
         this.errors = errors;
         pollMillis = pollInterval.toMillis();
         if (pollMillis < 1) throw new IllegalArgumentException("Telegram delivery poll interval must be positive");
-        poller = Thread.ofPlatform().name("burmalda-telegram-poll").daemon(true).unstarted(this::runPolling);
-        sender = Thread.ofPlatform().name("burmalda-telegram-delivery").daemon(true).unstarted(this::runDelivery);
+        poller = Thread.ofPlatform().name("burmalda-telegram-poll").daemon(true).unstarted(() -> run(true));
+        sender = Thread.ofPlatform().name("burmalda-telegram-delivery").daemon(true).unstarted(() -> run(false));
     }
 
     /** Parsed once and shared with reminder delivery. The token has no public accessor or generated toString. */
@@ -60,8 +72,8 @@ public final class TelegramChannel implements AutoCloseable {
         public long ownerId() { return ownerId; }
     }
 
-    public TelegramChannel(SessionService service, TelegramStore store, Settings settings, PrintWriter errors) {
-        this(service, store, new TelegramApi(settings.token), settings.botId, settings.ownerId, errors, settings.interval);
+    public TelegramChannel(SessionService service, TelegramStore store, Settings settings, PrintWriter errors, Telemetry telemetry) {
+        this(service, store, new TelegramApi(settings.token), settings.botId, settings.ownerId, errors, settings.interval, telemetry);
     }
 
     public static Optional<Settings> settingsFromEnvironment(Map<String, String> environment) {
@@ -95,30 +107,22 @@ public final class TelegramChannel implements AutoCloseable {
         sender.start();
     }
 
-    private void runPolling() {
-        try {
-            while (!closing) {
-                try { pollOnce(); } catch (SQLException ignored) { waitForDatabase(); }
-            }
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-        } catch (IOException | RuntimeException ignored) {
-            errors.println("бурмалда: Telegram остановлен. Проверьте токен, webhook и отсутствие второго запуска бота.");
-            stop();
-        }
-    }
-
-    private void runDelivery() {
+    private void run(boolean polling) {
         try {
             while (!closing) {
                 try {
-                    if (!deliverOnce()) Thread.sleep(pollMillis);
+                    if (polling) pollOnce();
+                    else if (!deliverOnce()) awaitStop(Duration.ofMillis(pollMillis));
                 } catch (SQLException ignored) { waitForDatabase(); }
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-        } catch (IOException | RuntimeException ignored) {
-            errors.println("бурмалда: доставка Telegram остановлена. Готовые ответы сохранены в БД.");
+        } catch (IOException | RuntimeException failure) {
+            telemetry.event(EventLog.Level.ERROR, polling ? "telegram.poll.stopped" : "telegram.delivery.stopped",
+                    Map.of("error_type", failure.getClass().getSimpleName()));
+            errors.println(polling
+                    ? "бурмалда: Telegram остановлен. Проверьте токен, webhook и отсутствие второго запуска бота."
+                    : "бурмалда: доставка Telegram остановлена. Готовые ответы сохранены в БД.");
             stop();
         }
     }
@@ -131,7 +135,9 @@ public final class TelegramChannel implements AutoCloseable {
         var allowed = new JsonArray();
         allowed.add(MESSAGE);
         parameters.add("allowed_updates", allowed);
-        for (var item : request("getUpdates", parameters, null).getAsJsonArray()) {
+        var updates = request("getUpdates", parameters, null);
+        if (updates == null || !updates.isJsonArray()) throw new IOException("Invalid Telegram updates response");
+        for (var item : updates.getAsJsonArray()) {
             var update = item.getAsJsonObject();
             long updateId = update.get("update_id").getAsLong();
             if (updateId < offset) continue;
@@ -185,6 +191,18 @@ public final class TelegramChannel implements AutoCloseable {
         var next = store.nextDelivery(botId, ownerId);
         if (next.isEmpty()) return false;
         var delivery = next.get();
+        try (var operation = telemetry.resume("telegram.deliver", delivery.traceParent(),
+                Map.of("delivery_id", delivery.id(), "channel", "TELEGRAM"))) {
+            try { deliver(delivery, operation); return true; }
+            catch (IOException | SQLException | InterruptedException | RuntimeException failure) {
+                operation.failed(failure);
+                throw failure;
+            }
+        }
+    }
+
+    private void deliver(TelegramStore.Delivery delivery, Telemetry.Operation operation)
+            throws IOException, SQLException, InterruptedException {
         String text = switch (delivery.status()) {
             case SUCCEEDED -> delivery.text();
             case FAILED -> "Не удалось обработать сообщение. Попробуйте ещё раз.";
@@ -201,11 +219,10 @@ public final class TelegramChannel implements AutoCloseable {
             var parameters = new JsonObject();
             parameters.addProperty("chat_id", ownerId);
             parameters.addProperty(TEXT, reply.substring(start, end));
-            if (request("sendMessage", parameters, delivery) == null) return true;
+            if (request("sendMessage", parameters, delivery) == null) { operation.cancelled(); return; }
             saveProgress(delivery, end, end == reply.length());
             start = end;
         }
-        return true;
     }
 
     private void saveProgress(TelegramStore.Delivery delivery, int sentChars, boolean complete) throws InterruptedException {
@@ -222,8 +239,9 @@ public final class TelegramChannel implements AutoCloseable {
     }
 
     private void waitForDatabase() throws InterruptedException {
+        telemetry.event(EventLog.Level.WARN, "telegram.database.retry", Map.of());
         errors.println("бурмалда: БД временно недоступна, состояние Telegram будет сохранено повторно.");
-        Thread.sleep(Duration.ofSeconds(3));
+        awaitStop(Duration.ofSeconds(3));
     }
 
     private JsonElement request(String method, JsonObject parameters, TelegramStore.Delivery delivery)
@@ -242,14 +260,21 @@ public final class TelegramChannel implements AutoCloseable {
             }
 
             errors.println("бурмалда: Telegram временно недоступен, повторяем запрос.");
-            Thread.sleep(Duration.ofSeconds(delay));
+            telemetry.event(EventLog.Level.WARN, "telegram.network.retry", Map.of());
+            awaitStop(Duration.ofSeconds(delay));
         }
 
         throw new InterruptedException("Telegram stopped");
     }
 
+    /** Waits for either the retry/poll deadline or shutdown; shutdown wakes both channel threads. */
+    private void awaitStop(Duration timeout) throws InterruptedException {
+        if (stopped.await(timeout.toMillis(), TimeUnit.MILLISECONDS)) throw new InterruptedException("Telegram stopped");
+    }
+
     private void stop() {
         closing = true;
+        stopped.countDown();
         poller.interrupt();
         sender.interrupt();
         api.close();

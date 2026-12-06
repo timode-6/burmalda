@@ -4,6 +4,9 @@ import com.google.gson.Gson;
 import dev.burmalda.channel.TelegramStore;
 import dev.burmalda.contract.Message;
 import dev.burmalda.contract.SessionService.Channel;
+import dev.burmalda.observability.Telemetry;
+import java.time.Instant;
+import java.util.Map;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Objects;
@@ -14,9 +17,15 @@ import java.util.UUID;
 public final class PostgresTelegramStore implements TelegramStore {
     private static final Gson JSON = new Gson();
     private final PostgresSessionStore sessions;
+    private final Telemetry telemetry;
 
     public PostgresTelegramStore(PostgresSessionStore sessions) {
+        this(sessions, Telemetry.noop());
+    }
+
+    public PostgresTelegramStore(PostgresSessionStore sessions, Telemetry telemetry) {
         this.sessions = Objects.requireNonNull(sessions, "sessions");
+        this.telemetry = telemetry;
     }
 
     @Override public long offset(long botId) throws SQLException {
@@ -31,11 +40,18 @@ public final class PostgresTelegramStore implements TelegramStore {
     }
 
     @Override public void accept(Update update, UUID sessionId, Message.User message) throws SQLException {
-        save(update, new Task(UUID.randomUUID(), sessionId, Channel.TELEGRAM, message), null);
+        var id = UUID.randomUUID();
+        try (var operation = telemetry.resume("task.accept", "", Map.of("task_id", id, "session_id", sessionId, "channel", "TELEGRAM"))) {
+            try { save(update, new Task(id, sessionId, Channel.TELEGRAM, message, Telemetry.currentParent(), Instant.now()), null); }
+            catch (SQLException | RuntimeException failure) { operation.failed(failure); throw failure; }
+        }
     }
 
     @Override public void reply(Update update, String text) throws SQLException {
-        save(update, null, Objects.requireNonNull(text, "text"));
+        try (var operation = telemetry.resume("telegram.command", "", Map.of("channel", "TELEGRAM"))) {
+            try { save(update, null, Objects.requireNonNull(text, "text")); }
+            catch (SQLException | RuntimeException failure) { operation.failed(failure); throw failure; }
+        }
     }
 
     private void save(Update update, Task task, String reply) throws SQLException {
@@ -55,14 +71,15 @@ public final class PostgresTelegramStore implements TelegramStore {
                         if (rows.next()) {
                             if (task != null) PostgresTaskStore.enqueue(connection, task);
                             try (var delivery = connection.prepareStatement("""
-                                    INSERT INTO telegram_deliveries (id, bot_id, owner_id, task_id, reply)
-                                    VALUES (?, ?, ?, ?, ?::json)
+                                    INSERT INTO telegram_deliveries (id, bot_id, owner_id, task_id, reply, trace_parent)
+                                    VALUES (?, ?, ?, ?, ?::json, ?)
                                     """)) {
                                 delivery.setObject(1, rows.getObject(1, UUID.class));
                                 delivery.setLong(2, update.botId());
                                 delivery.setLong(3, update.ownerId());
                                 delivery.setObject(4, task == null ? null : task.id());
                                 delivery.setString(5, reply == null ? null : JSON.toJson(reply));
+                                delivery.setString(6, task == null ? Telemetry.currentParent() : "");
                                 delivery.executeUpdate();
                             }
                         }
@@ -98,7 +115,8 @@ public final class PostgresTelegramStore implements TelegramStore {
     @Override public Optional<Delivery> nextDelivery(long botId, long ownerId) throws SQLException {
         try (var connection = sessions.connect(); var query = connection.prepareStatement("""
                 SELECT u.id, u.sent_chars, COALESCE(u.reply, t.result) AS reply,
-                       COALESCE(t.status, 'SUCCEEDED') AS status
+                       COALESCE(t.status, 'SUCCEEDED') AS status,
+                       COALESCE(NULLIF(u.trace_parent, ''), t.trace_parent, '') AS trace_parent
                 FROM telegram_deliveries u LEFT JOIN tasks t ON t.id = u.task_id
                 WHERE u.bot_id = ? AND u.owner_id = ? AND u.delivered_at IS NULL AND NOT u.cancelled
                     AND (u.reply IS NOT NULL OR t.status IN ('SUCCEEDED', 'FAILED', 'INTERRUPTED'))
@@ -110,7 +128,7 @@ public final class PostgresTelegramStore implements TelegramStore {
                 if (!rows.next()) return Optional.empty();
                 return Optional.of(new Delivery(rows.getObject("id", UUID.class), botId, ownerId,
                         Task.Status.valueOf(rows.getString("status")), JSON.fromJson(rows.getString("reply"), String.class),
-                        rows.getInt("sent_chars")));
+                        rows.getInt("sent_chars"), rows.getString("trace_parent")));
             }
         }
     }

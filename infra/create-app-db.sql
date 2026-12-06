@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS public.tasks (
 CREATE INDEX IF NOT EXISTS tasks_pending_order
     ON public.tasks (session_id, position) WHERE status = 'PENDING';
 
+ALTER TABLE public.tasks ADD COLUMN IF NOT EXISTS trace_parent TEXT NOT NULL DEFAULT '';
+
 CREATE TABLE IF NOT EXISTS public.telegram_offsets (
     bot_id BIGINT PRIMARY KEY CHECK (bot_id > 0),
     next_offset BIGINT NOT NULL CHECK (next_offset >= 0),
@@ -82,6 +84,8 @@ CREATE TABLE IF NOT EXISTS public.reminders (
 CREATE INDEX IF NOT EXISTS reminders_due
     ON public.reminders (bot_id, owner_id, next_run_at) WHERE status = 'ACTIVE';
 
+ALTER TABLE public.reminders ADD COLUMN IF NOT EXISTS trace_parent TEXT NOT NULL DEFAULT '';
+
 CREATE TABLE IF NOT EXISTS public.telegram_deliveries (
     id UUID PRIMARY KEY,
     position BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
@@ -102,6 +106,8 @@ CREATE TABLE IF NOT EXISTS public.telegram_deliveries (
 
 CREATE INDEX IF NOT EXISTS telegram_ready_delivery
     ON public.telegram_deliveries (bot_id, owner_id, position) WHERE delivered_at IS NULL AND NOT cancelled;
+
+ALTER TABLE public.telegram_deliveries ADD COLUMN IF NOT EXISTS trace_parent TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS public.telegram_updates (
     bot_id BIGINT NOT NULL CHECK (bot_id > 0),

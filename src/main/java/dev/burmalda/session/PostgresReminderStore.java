@@ -3,6 +3,8 @@ package dev.burmalda.session;
 import com.google.gson.Gson;
 import dev.burmalda.reminder.Reminder;
 import dev.burmalda.reminder.ReminderStore;
+import dev.burmalda.observability.Telemetry;
+import java.util.Map;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -19,13 +21,15 @@ import java.util.UUID;
 public final class PostgresReminderStore implements ReminderStore {
     private static final Gson JSON = new Gson();
     private final PostgresSessionStore sessions;
+    private final Telemetry telemetry;
 
-    public PostgresReminderStore(PostgresSessionStore sessions) { this.sessions = sessions; }
+    public PostgresReminderStore(PostgresSessionStore sessions) { this(sessions, Telemetry.noop()); }
+    public PostgresReminderStore(PostgresSessionStore sessions, Telemetry telemetry) { this.sessions = sessions; this.telemetry = telemetry; }
 
     @Override public void create(Reminder reminder) throws SQLException {
         try (var connection = sessions.connect(); var insert = connection.prepareStatement("""
-                INSERT INTO reminders (id, session_id, bot_id, owner_id, text, starts_at, zone_id, recurrence, next_run_at, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO reminders (id, session_id, bot_id, owner_id, text, starts_at, zone_id, recurrence, next_run_at, status, trace_parent)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """)) {
             insert.setObject(1, reminder.id());
             insert.setObject(2, reminder.sessionId());
@@ -37,6 +41,7 @@ public final class PostgresReminderStore implements ReminderStore {
             insert.setString(8, reminder.schedule().recurrence().name());
             insert.setObject(9, utc(reminder.nextRun()));
             insert.setString(10, reminder.status().name());
+            insert.setString(11, reminder.traceParent().isEmpty() ? Telemetry.currentParent() : reminder.traceParent());
             insert.executeUpdate();
         }
     }
@@ -108,10 +113,18 @@ public final class PostgresReminderStore implements ReminderStore {
         }
     }
 
-    private static void queueOccurrence(Connection connection, Reminder reminder, Instant now) throws SQLException {
+    private void queueOccurrence(Connection connection, Reminder reminder, Instant now) throws SQLException {
+        try (var operation = telemetry.linked("reminder.prepare", reminder.traceParent(),
+                Map.of("reminder_id", reminder.id(), "session_id", reminder.sessionId(), "channel", "TELEGRAM"))) {
+            try { saveOccurrence(connection, reminder, now); }
+            catch (SQLException | RuntimeException failure) { operation.failed(failure); throw failure; }
+        }
+    }
+
+    private static void saveOccurrence(Connection connection, Reminder reminder, Instant now) throws SQLException {
         try (var notification = connection.prepareStatement("""
-                INSERT INTO telegram_deliveries (id, bot_id, owner_id, reply, reminder_id, occurrence_at)
-                VALUES (?, ?, ?, ?::json, ?, ?) ON CONFLICT (reminder_id, occurrence_at) DO NOTHING
+                INSERT INTO telegram_deliveries (id, bot_id, owner_id, reply, reminder_id, occurrence_at, trace_parent)
+                VALUES (?, ?, ?, ?::json, ?, ?, ?) ON CONFLICT (reminder_id, occurrence_at) DO NOTHING
                 """)) {
             notification.setObject(1, UUID.randomUUID());
             notification.setLong(2, reminder.target().botId());
@@ -119,6 +132,7 @@ public final class PostgresReminderStore implements ReminderStore {
             notification.setString(4, JSON.toJson("Напоминание: " + reminder.text()));
             notification.setObject(5, reminder.id());
             notification.setObject(6, utc(reminder.nextRun()));
+            notification.setString(7, Telemetry.currentParent());
             notification.executeUpdate();
         }
         var next = reminder.schedule().nextAfter(now);
@@ -135,7 +149,8 @@ public final class PostgresReminderStore implements ReminderStore {
                 new Reminder.Target(rows.getLong("bot_id"), rows.getLong("owner_id")), rows.getString("text"),
                 new Reminder.Schedule(rows.getObject("starts_at", LocalDateTime.class), ZoneId.of(rows.getString("zone_id")),
                         Reminder.Recurrence.valueOf(rows.getString("recurrence"))),
-                rows.getObject("next_run_at", OffsetDateTime.class).toInstant(), Reminder.Status.valueOf(rows.getString("status")));
+                rows.getObject("next_run_at", OffsetDateTime.class).toInstant(), Reminder.Status.valueOf(rows.getString("status")),
+                rows.getString("trace_parent"));
     }
 
     private static OffsetDateTime utc(Instant time) { return time.atOffset(ZoneOffset.UTC); }

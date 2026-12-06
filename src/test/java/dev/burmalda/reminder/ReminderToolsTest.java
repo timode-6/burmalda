@@ -9,6 +9,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -50,6 +51,19 @@ class ReminderToolsTest {
     @Test
     void schedulerChecksSavedRemindersWithoutNewUserMessages() throws Exception {
         var store = new FakeStore();
+        try (var service = new ReminderService(store, Optional.of(new Reminder.Target(123, 456)),
+                ZoneId.of("Europe/Minsk"), Clock.fixed(NOW, ZoneId.of("UTC")), Duration.ofDays(1))) {
+            service.start();
+            assertTrue(store.checked.await(3, TimeUnit.SECONDS));
+            assertEquals(NOW, store.checkedAt);
+            assertTimeoutPreemptively(Duration.ofSeconds(2), service::close);
+        }
+    }
+
+    @Test
+    void schedulerContinuesAfterATemporaryDatabaseFailure() throws Exception {
+        var store = new FakeStore();
+        store.failNextCheck = true;
         try (var service = service(store, true)) {
             service.start();
             assertTrue(store.checked.await(3, TimeUnit.SECONDS));
@@ -109,6 +123,7 @@ class ReminderToolsTest {
         private final List<Reminder> items = new ArrayList<>();
         private final CountDownLatch checked = new CountDownLatch(1);
         private Instant checkedAt;
+        private boolean failNextCheck;
         @Override public void create(Reminder reminder) { items.add(reminder); }
         @Override public List<Reminder> list(UUID session, Reminder.Target target) {
             return items.stream().filter(r -> r.sessionId().equals(session) && r.target().equals(target)).toList();
@@ -116,7 +131,8 @@ class ReminderToolsTest {
         @Override public boolean cancel(UUID session, Reminder.Target target, UUID id) {
             return items.removeIf(r -> r.id().equals(id) && r.sessionId().equals(session) && r.target().equals(target));
         }
-        @Override public int enqueueDue(Reminder.Target target, Instant now) {
+        @Override public int enqueueDue(Reminder.Target target, Instant now) throws SQLException {
+            if (failNextCheck) { failNextCheck = false; throw new SQLException("Synthetic database outage"); }
             checkedAt = now;
             checked.countDown();
             return 0;

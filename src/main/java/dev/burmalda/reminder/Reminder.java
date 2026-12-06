@@ -9,7 +9,10 @@ import java.util.Optional;
 import java.util.UUID;
 
 public record Reminder(UUID id, UUID sessionId, Target target, String text,
-                       Schedule schedule, Instant nextRun, Status status) {
+                       Schedule schedule, Instant nextRun, Status status, String traceParent) {
+    public Reminder(UUID id, UUID sessionId, Target target, String text, Schedule schedule, Instant nextRun, Status status) {
+        this(id, sessionId, target, text, schedule, nextRun, status, "");
+    }
     public enum Recurrence { ONCE, DAILY, WEEKLY }
     public enum Status { ACTIVE, CANCELLED, COMPLETED }
 
@@ -27,6 +30,7 @@ public record Reminder(UUID id, UUID sessionId, Target target, String text,
         Objects.requireNonNull(schedule);
         Objects.requireNonNull(nextRun);
         Objects.requireNonNull(status);
+        Objects.requireNonNull(traceParent);
         if (text == null || text.isBlank() || text.length() > 2000 || text.indexOf('\0') >= 0) {
             throw new IllegalArgumentException("Reminder text must contain 1–2000 characters without NUL");
         }

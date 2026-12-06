@@ -13,7 +13,7 @@ public final class InMemoryTaskStore implements TaskStore {
     private final ArrayDeque<Task> pending = new ArrayDeque<>();
 
     public InMemoryTaskStore(SessionStore sessions) { this.sessions = sessions; }
-    @Override public void start(UUID session) {}
+    @Override public List<UUID> start(UUID session) { return List.of(); }
     @Override public synchronized void enqueue(Task task) { pending.addLast(task); }
     @Override public synchronized Optional<Task> claimNext() { return Optional.ofNullable(pending.pollFirst()); }
     @Override public void complete(Task task, int expectedSize, List<Message> messages) throws SQLException {
