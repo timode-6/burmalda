@@ -25,6 +25,7 @@ import java.util.Map;
 
 /** Owns SDK lifecycle and safe scopes; queue context is an ordinary W3C traceparent string. */
 public final class Telemetry implements AutoCloseable {
+    private static final String SERVICE = "burmalda";
     private static final ContextKey<Map<String, Object>> FIELDS = ContextKey.named("burmalda.event.fields");
     private static final TextMapGetter<Map<String, String>> GETTER = (carrier, key) -> carrier == null ? null : carrier.get(key);
     private final Tracer tracer;
@@ -39,13 +40,13 @@ public final class Telemetry implements AutoCloseable {
         this.sdk = sdk;
     }
 
-    public static Telemetry noop() { return new Telemetry(OpenTelemetry.noop().getTracer("burmalda"), EventLog.disabled()); }
+    public static Telemetry noop() { return new Telemetry(OpenTelemetry.noop().getTracer(SERVICE), EventLog.disabled()); }
 
     public static Telemetry fromEnvironment(Map<String, String> environment) {
         var log = new EventLog(Path.of(environment.getOrDefault("BURMALDA_LOG_DIR", "./logs")),
                 EventLog.Level.valueOf(environment.getOrDefault("BURMALDA_LOG_LEVEL", "INFO")), Clock.systemUTC());
         if (Boolean.parseBoolean(environment.getOrDefault("OTEL_SDK_DISABLED", "false"))) {
-            return new Telemetry(OpenTelemetry.noop().getTracer("burmalda"), log);
+            return new Telemetry(OpenTelemetry.noop().getTracer(SERVICE), log);
         }
         String base = environment.getOrDefault("OTEL_EXPORTER_OTLP_ENDPOINT", "");
         if (base.isBlank()) base = "http://127.0.0.1:4318";
@@ -56,13 +57,15 @@ public final class Telemetry implements AutoCloseable {
                 || uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null) {
             throw new IllegalArgumentException("OTEL_EXPORTER_OTLP_ENDPOINT must be an HTTP(S) URL without credentials or query parameters");
         }
-        var exporter = OtlpHttpSpanExporter.builder().setEndpoint(base.replaceFirst("/+$", "") + "/v1/traces")
+        int end = base.length();
+        while (end > 0 && base.charAt(end - 1) == '/') end--;
+        var exporter = OtlpHttpSpanExporter.builder().setEndpoint(base.substring(0, end) + "/v1/traces")
                 .setTimeout(Duration.ofSeconds(2)).build();
         var provider = SdkTracerProvider.builder().setResource(Resource.getDefault().merge(Resource.create(
-                        Attributes.of(AttributeKey.stringKey("service.name"), environment.getOrDefault("OTEL_SERVICE_NAME", "burmalda")))))
+                        Attributes.of(AttributeKey.stringKey("service.name"), environment.getOrDefault("OTEL_SERVICE_NAME", SERVICE)))))
                 .addSpanProcessor(BatchSpanProcessor.builder(exporter).setScheduleDelay(Duration.ofMillis(500))
                         .setExporterTimeout(Duration.ofSeconds(3)).setMaxQueueSize(2048).build()).build();
-        return new Telemetry(provider.get("burmalda"), log, provider);
+        return new Telemetry(provider.get(SERVICE), log, provider);
     }
 
     public Operation operation(String name) { return operation(name, Map.of()); }

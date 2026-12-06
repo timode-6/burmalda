@@ -15,10 +15,41 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TaskWorkerTest {
+    @Test
+    void interruptedCloserStillWaitsForTheActiveTurnAndKeepsItsInterruptFlag() throws Exception {
+        var queue = new FaultQueue();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var interruptRestored = new AtomicBoolean();
+        try (var worker = worker(queue, task -> {
+            entered.countDown();
+            assertTrue(release.await(5, TimeUnit.SECONDS));
+            return "done";
+        })) {
+            worker.start();
+            var answer = worker.submit(queue.session, Channel.CLI, new Message.User("active")).toCompletableFuture();
+            assertTrue(entered.await(3, TimeUnit.SECONDS));
+            var closer = Thread.ofPlatform().start(() -> {
+                Thread.currentThread().interrupt();
+                worker.close();
+                interruptRestored.set(Thread.currentThread().isInterrupted());
+            });
+            try {
+                assertTrue(closer.isAlive());
+                release.countDown();
+                closer.join(3000);
+                assertFalse(closer.isAlive());
+                assertTrue(interruptRestored.get());
+                assertEquals("done", answer.get(3, TimeUnit.SECONDS));
+            } finally { release.countDown(); closer.join(3000); }
+        }
+    }
+
     @Test
     void reconnectsAfterRepeatedDatabaseFailuresAndPreservesWaitingCallersAndOrder() throws Exception {
         var queue = new FaultQueue();
@@ -126,6 +157,6 @@ class TaskWorkerTest {
             if (failOutcome) { failOutcome = false; throw new SQLException("Synthetic write failure"); }
             running.remove(task.id());
         }
-        @Override public void close() {}
+        @Override public void close() { /* Retain saved tasks across simulated database reconnects. */ }
     }
 }

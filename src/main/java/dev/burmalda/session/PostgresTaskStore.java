@@ -112,7 +112,7 @@ public final class PostgresTaskStore implements TaskStore {
 
     @Override public void complete(Task task, int expectedHistorySize, List<Message> messages) throws SQLException {
         var additions = List.copyOf(messages);
-        if (!(additions.getLast() instanceof Message.Assistant reply) || !reply.calls().isEmpty()) {
+        if (!(additions.getLast() instanceof Message.Assistant(var text, var calls)) || !calls.isEmpty()) {
             throw new IllegalArgumentException("A completed turn must end with the final assistant reply");
         }
         workerConnection.setAutoCommit(false);
@@ -123,7 +123,7 @@ public final class PostgresTaskStore implements TaskStore {
                     WHERE id = ? AND session_id = ? AND status = ?
                     """)) {
                 done.setString(1, Task.Status.SUCCEEDED.name());
-                done.setString(2, JSON.toJson(reply.text()));
+                done.setString(2, JSON.toJson(text));
                 done.setString(3, Telemetry.currentParent());
                 done.setObject(4, task.id());
                 done.setObject(5, sessionId);

@@ -12,6 +12,7 @@ import dev.burmalda.session.DefaultSessionService;
 import dev.burmalda.session.InMemoryTaskStore;
 import dev.burmalda.session.SessionStore;
 import dev.burmalda.session.Task;
+import dev.burmalda.observability.Telemetry;
 import java.io.PrintWriter;
 import java.io.StringReader;
 import java.io.StringWriter;
@@ -406,8 +407,10 @@ class TelegramChannelTest {
         TelegramChannel channel(SessionService service) {
             if (inbox == null) inbox = new FakeInbox(service);
             var endpoint = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/bot123:test/");
+            var settings = TelegramChannel.settingsFromEnvironment(Map.of("TELEGRAM_BOT_TOKEN", "123:test",
+                    "TELEGRAM_OWNER_ID", Long.toString(OWNER), "BURMALDA_QUEUE_POLL_MS", "10")).orElseThrow();
             return new TelegramChannel(service, inbox, new TelegramApi(endpoint),
-                    123, OWNER, new PrintWriter(errors, true), Duration.ofMillis(10));
+                    settings, new PrintWriter(errors, true), Telemetry.noop());
         }
 
         @Override public void close() { server.stop(0); }

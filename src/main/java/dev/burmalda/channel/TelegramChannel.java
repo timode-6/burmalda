@@ -35,20 +35,15 @@ public final class TelegramChannel implements AutoCloseable {
     private volatile boolean closing;
 
     TelegramChannel(SessionService service, TelegramStore store, TelegramApi api,
-                    long botId, long ownerId, PrintWriter errors, Duration pollInterval) {
-        this(service, store, api, botId, ownerId, errors, pollInterval, Telemetry.noop());
-    }
-
-    TelegramChannel(SessionService service, TelegramStore store, TelegramApi api,
-                    long botId, long ownerId, PrintWriter errors, Duration pollInterval, Telemetry telemetry) {
+                    Settings settings, PrintWriter errors, Telemetry telemetry) {
         this.service = service;
         this.telemetry = telemetry;
         this.store = store;
         this.api = api;
-        this.botId = botId;
-        this.ownerId = ownerId;
+        this.botId = settings.botId;
+        this.ownerId = settings.ownerId;
         this.errors = errors;
-        pollMillis = pollInterval.toMillis();
+        pollMillis = settings.interval.toMillis();
         if (pollMillis < 1) throw new IllegalArgumentException("Telegram delivery poll interval must be positive");
         poller = Thread.ofPlatform().name("burmalda-telegram-poll").daemon(true).unstarted(() -> run(true));
         sender = Thread.ofPlatform().name("burmalda-telegram-delivery").daemon(true).unstarted(() -> run(false));
@@ -73,7 +68,7 @@ public final class TelegramChannel implements AutoCloseable {
     }
 
     public TelegramChannel(SessionService service, TelegramStore store, Settings settings, PrintWriter errors, Telemetry telemetry) {
-        this(service, store, new TelegramApi(settings.token), settings.botId, settings.ownerId, errors, settings.interval, telemetry);
+        this(service, store, new TelegramApi(settings.token), settings, errors, telemetry);
     }
 
     public static Optional<Settings> settingsFromEnvironment(Map<String, String> environment) {
@@ -110,10 +105,7 @@ public final class TelegramChannel implements AutoCloseable {
     private void run(boolean polling) {
         try {
             while (!closing) {
-                try {
-                    if (polling) pollOnce();
-                    else if (!deliverOnce()) awaitStop(Duration.ofMillis(pollMillis));
-                } catch (SQLException ignored) { waitForDatabase(); }
+                poll(polling);
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -125,6 +117,13 @@ public final class TelegramChannel implements AutoCloseable {
                     : "бурмалда: доставка Telegram остановлена. Готовые ответы сохранены в БД.");
             stop();
         }
+    }
+
+    private void poll(boolean polling) throws IOException, InterruptedException {
+        try {
+            if (polling) pollOnce();
+            else if (!deliverOnce()) awaitStop(Duration.ofMillis(pollMillis));
+        } catch (SQLException ignored) { waitForDatabase(); }
     }
 
     long pollOnce() throws IOException, SQLException, InterruptedException {
@@ -155,11 +154,11 @@ public final class TelegramChannel implements AutoCloseable {
         }
 
         var message = update.getAsJsonObject(MESSAGE);
-        var sender = message.getAsJsonObject("from");
+        var author = message.getAsJsonObject("from");
         var chat = message.getAsJsonObject("chat");
 
         // Check both sender and destination before reading text or enqueueing any work.
-        if (sender == null || chat == null || sender.get("id").getAsLong() != ownerId
+        if (author == null || chat == null || author.get("id").getAsLong() != ownerId
                 || chat.get("id").getAsLong() != ownerId || !"private".equals(chat.get("type").getAsString())) {
             store.skip(botId, updateId);
             return;

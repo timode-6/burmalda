@@ -11,6 +11,8 @@ PLAT-03 database recovery verified on 2026-12-06: `./gradlew.bat --no-daemon --o
 
 PLAT-03 warning cleanup verified on 2026-12-06: the same offline `build` command passed with PostgreSQL tests enabled (120 passed, 13 skipped, zero failures). Reminder checks use a scheduled executor; Telegram timed waits are released by shutdown. Tests verify scheduler recovery after a database error, prompt shutdown with a one-day reminder interval and a one-hour Telegram retry delay, and rejection of malformed update responses. No `Thread.sleep` calls remain in application Java code.
 
+PR #20 static-analysis fixes verified on 2026-12-06: the offline `build` with PostgreSQL enabled passed (121 tests, 13 skipped). The additional worker test checks graceful completion and preservation of the interrupted caller's flag during shutdown. Telegram constructor arguments now use the existing settings object; regex-based endpoint trimming, duplicate literals and ambiguous empty fake methods were cleaned up.
+
 | Criterion | Points | Issue | Evidence |
 |---|---:|---|---|
 | Filesystem, AGENTS.md, SKILL.md, directory tree | 5 | ENG-02 | [Workspace tests](../src/test/python/test_workspace_tools.py) passed for scoped instructions, lazy skill loading, file edits, and path restrictions. [Docker integration test](../src/test/java/dev/burmalda/workspace/WorkspaceDockerTest.java) passed. In the live demo, the agent created `marker-731.txt`, then a fresh read-only run listed it and read `buongiorno`. |

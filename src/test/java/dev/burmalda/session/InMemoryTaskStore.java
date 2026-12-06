@@ -19,6 +19,6 @@ public final class InMemoryTaskStore implements TaskStore {
     @Override public void complete(Task task, int expectedSize, List<Message> messages) throws SQLException {
         sessions.appendMessages(task.sessionId(), expectedSize, messages);
     }
-    @Override public void fail(Task task) {}
-    @Override public void close() {}
+    @Override public void fail(Task task) { /* Failed turns append no history; this fake stores no statuses. */ }
+    @Override public void close() { /* In-memory storage owns no external resources. */ }
 }

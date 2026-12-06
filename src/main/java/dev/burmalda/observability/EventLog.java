@@ -16,6 +16,7 @@ import java.util.Set;
 public final class EventLog {
     public enum Level { INFO, WARN, ERROR, OFF }
     private static final Gson JSON = new Gson();
+    private static final System.Logger LOGGER = System.getLogger(EventLog.class.getName());
     private static final Set<String> FIELDS = Set.of("task_id", "session_id", "channel", "trace_id", "span_id",
             "delivery_id", "reminder_id", "tool", "model", "input_tokens", "output_tokens", "duration_ms",
             "queue_wait_ms", "outcome", "error_type");
@@ -51,7 +52,7 @@ public final class EventLog {
         } catch (IOException | RuntimeException ignored) {
             if (!warned) {
                 warned = true;
-                System.err.println("бурмалда: запись технических логов недоступна; работа продолжается.");
+                LOGGER.log(System.Logger.Level.WARNING, "бурмалда: запись технических логов недоступна; работа продолжается.");
             }
         }
     }
