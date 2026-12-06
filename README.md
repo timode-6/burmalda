@@ -1,6 +1,6 @@
 # бурмалда
 
-Personal AI assistant — Module 1. The Docker executor, LiteLLM client, PostgreSQL session service, interactive CLI and owner-only Telegram adapter are implemented.
+Personal AI assistant — Module 1. The Docker executor, LiteLLM client, PostgreSQL session service, CLI, owner-only Telegram adapter, persistent task queue, reminders and observability are implemented.
 
 ## Local development
 
@@ -8,7 +8,7 @@ Use JDK 21, the included Gradle wrapper and Docker with Linux containers. On Win
 
 Start Ollama separately and install `qwen2.5:7b`. Copy `.env.example` to `.env` and set `BURMALDA_DB_PASSWORD`. Copy `infra/gateway.env.example` to `infra/gateway.env` and fill `LITELLM_MASTER_KEY`, `LITELLM_SALT_KEY` and `POSTGRES_PASSWORD` with your own random values. Use an `sk-` prefix for the master key and URL-safe characters for the infrastructure database password. Keep the salt key stable. Cloud provider keys can remain empty.
 
-If Docker is not on PATH, set `BURMALDA_DOCKER_EXECUTABLE` to its full path. The `run` task builds the sandbox image and starts PostgreSQL/LiteLLM using `infra/compose.yml` before Java. The gateway is available at http://127.0.0.1:4000; Admin UI is at `/ui` (user `admin`, password: master key). Containers remain running after Java exits.
+If Docker is not on PATH, set `BURMALDA_DOCKER_EXECUTABLE` to its full path. The `run` task builds the sandbox image and starts PostgreSQL, LiteLLM and Jaeger using `infra/compose.yml` before Java. The gateway is available at http://127.0.0.1:4000; Admin UI is at `/ui` (user `admin`, password: master key). Containers remain running after Java exits.
 
 ```sh
 ./gradlew clean build
@@ -51,15 +51,51 @@ try {
 
 Run the usual `./gradlew --console=plain run`. Telegram polls in the background while CLI uses the same service, active session, history and queue. `workspace` / `workspace-read` apply the same tool permissions to both channels. The bot accepts only the configured owner's private messages; other users and groups are ignored before enqueueing. `/start`, `/help` and `/session` are local commands. Replies contain the project name; long answers are split into plain-text messages. Only text input is supported.
 
-Leave both Telegram settings empty to use CLI alone; partially configured settings fail at startup. `/exit` or CLI end-of-input stops the bot as well. Single-turn command-line prompts do not start Telegram. Use only one running instance for each bot token; an existing webhook must be removed before polling can work. Temporary connection errors and rate limits are retried without rerunning the agent turn; permanent API errors stop Telegram and leave CLI available. Polling offsets and pending deliveries are currently in memory, so a restart can cause redelivery of an unacknowledged message; durable queue/recovery belongs to PLAT-03.
+Leave both Telegram settings empty to use CLI alone; partially configured settings fail at startup. `/exit` or CLI end-of-input stops the bot as well. Single-turn command-line prompts do not start Telegram. Use only one running instance for each bot token; an existing webhook must be removed before polling can work. Temporary connection errors and rate limits are retried without rerunning the agent turn; permanent API errors stop Telegram and leave CLI available.
+
+`PostgresTelegramStore` commits the update receipt, queued task and polling checkpoint together. `(bot_id, update_id)` prevents duplicate tasks. Local command replies are persisted too. `telegram_deliveries` is the shared outbound queue for conversation replies and reminders. Polling and delivery have independent threads: delivery reads saved results and checkpoints successful message parts. On restart, ready answers resume automatically; they remain scoped to the original bot and owner. Abandoned executions produce an interruption notice rather than running tools again. Idle polling checkpoints expire before Telegram can randomize update numbering after a quiet week.
+
+Telegram delivery uses retries. If Telegram accepts a part but its acknowledgement or the database checkpoint is lost, the last part can be sent again; this does not execute the agent again. Confirmed parts are skipped on restart. The application cannot commit a Telegram send and a PostgreSQL update as one atomic transaction.
 
 Offline tests use a local fake Telegram API and fake models. A real Telegram demo still requires your local token and owner ID. API behavior follows the [Telegram Bot API](https://core.telegram.org/bots/api#getupdates).
+
+## Persistent conversation queue
+
+Each accepted message is committed to PostgreSQL `tasks` before execution. `PostgresTaskStore` handles SQL and atomic history/result persistence; `TaskWorker` executes one turn at a time; `DefaultSessionService` retains the existing channel contract. The task status enum is `PENDING`, `RUNNING`, `SUCCEEDED`, `FAILED`, `INTERRUPTED`. A PostgreSQL advisory lock rejects a second worker for the same session; it does not hold a transaction open during model/tool calls.
+
+On startup, pending tasks resume in order; completed and failed tasks are not executed again. An abandoned `RUNNING` task becomes `INTERRUPTED`, because external tool effects may already have occurred. Normal shutdown finishes the active turn and leaves unclaimed work for the next startup. `BURMALDA_QUEUE_POLL_MS` controls task and Telegram delivery polling; CLI submissions also wake the task worker immediately.
+
+If the worker's database connection fails, it reconnects with a retry delay and reacquires the session lock. Pending tasks and their waiting CLI callers continue after recovery. Tasks left `RUNNING`, including a claim whose acknowledgement was lost, become `INTERRUPTED` and are never automatically replayed. Affected live callers receive an error; Telegram receives the stored interruption notice. If completion committed before its acknowledgement was lost, its saved answer remains authoritative. Shutdown also stops reconnect retries.
+
+Live CLI callers retain process-local response futures; recovered CLI results are available in conversation history. Telegram receives saved results through its persistent delivery records. Run `test` with `BURMALDA_DB_TESTS=true` to verify PostgreSQL recovery, deduplication, delivery progress, reminder scheduling and transaction rollback in isolated schemas; connection settings are read from `.env` or the environment.
+
+## Reminders
+
+With Telegram configured, start the usual `run` and ask in CLI or Telegram: `Напомни через две минуты проверить духовку`, `Напоминай каждый день в 19:00 позвонить`, `Покажи мои напоминания` or `Отмени напоминание ...`. The model uses `current_time`, `create_reminder`, `list_reminders` and `cancel_reminder`; tool descriptions and schemas live in `src/main/resources/reminder/tools.json`. These tools are available in every chat mode. Workspace file operations retain their existing permissions and Docker execution.
+
+`BURMALDA_TIMEZONE` defaults to `Europe/Minsk`. Creation takes a future local ISO date-time and `ONCE`, `DAILY` or `WEEKLY`; an initially ambiguous or nonexistent clock-change time must be clarified. Repeats retain local clock time: future DST gaps shift forward and overlaps use the earlier offset. After downtime, one overdue notification is queued, then a recurring schedule advances to its next future occurrence. A reminder's original timezone is stored with its schedule.
+
+`Reminder` contains data and schedule calculations; `ReminderService` handles owner operations and checks due reminders with a single-thread scheduled executor; `ReminderStore` defines persistence; `PostgresReminderStore` commits schedule changes and outgoing notifications together; `ReminderTools` validates model arguments and delegates shell/file calls to the sandbox. Telegram retry/poll waits use a shutdown signal with a timeout, allowing close to wake them immediately. The engine accepts the general `ToolExecutor`; `SandboxExecutor` extends it for isolated execution. Delivery itself never calls the model. The configured bot and owner are fixed by application settings and cannot be supplied by a tool call.
+
+Cancellation stops future occurrences and pending notifications, including retries waiting on Telegram. A notification already being sent may still arrive. Keep the application running for timely delivery; saved overdue reminders resume after startup. Lists show up to 20 active reminders for the current session. Ordinary startup applies the reminder/outbound queue schema and migrates older delivery checkpoints without resetting them.
+
+## Observability
+
+Start the application with the usual `run` command, then open [Jaeger](http://127.0.0.1:16686) and select service `burmalda`. A conversation trace shows acceptance, task execution, model/tool calls and history commit; queue waiting time is the task's `queue_wait_ms` attribute. Telegram delivery continues the saved trace. Local CLI commands also produce traces without calling a model. Search by trace ID or the `task_id` tag to inspect one task. Reminder preparation starts a separate trace linked to its creation; delivery continues that occurrence's trace.
+
+Technical events are written as UTF-8 JSON Lines to `logs/burmalda-YYYY-MM-DD.jsonl` (UTC dates). Events include IDs, channel, operation outcome, duration, error class and model token counts. `trace_id` connects a log entry to Jaeger. Only allowed technical fields are recorded: messages, prompts, tool arguments/results, credentials and exception messages are excluded. Existing opt-in `BURMALDA_TRACE_TOOLS` console diagnostics still print tool payloads and are separate from these logs.
+
+`EventLog` writes filtered events; `Telemetry` owns OpenTelemetry configuration and operation scopes. `ObservedModelGateway` and `ObservedToolExecutor` wrap the existing contracts to measure calls without changing the engine. W3C `traceparent` is stored with tasks, reminders and outgoing deliveries so correlation survives worker threads and application restarts. Completed spans are exported asynchronously; an unavailable log directory or trace collector does not prevent replies. Abrupt termination can lose spans not yet exported.
+
+Settings live in `.env.example`: `OTEL_EXPORTER_OTLP_ENDPOINT` defaults to `http://127.0.0.1:4318` (HTTP OTLP), `OTEL_SERVICE_NAME` to `burmalda`, `BURMALDA_LOG_DIR` to `./logs` and `BURMALDA_LOG_LEVEL` to `INFO` (`INFO`, `WARN`, `ERROR`, `OFF`). Set `OTEL_SDK_DISABLED=true` to disable trace export while keeping JSON logs. Jaeger stores traces for 72 hours in the Docker `trace-data` volume, preserving them across container recreation. Both Jaeger ports are published only on localhost.
+
+The [LiteLLM Admin UI](http://127.0.0.1:4000/ui) remains the spend dashboard: inspect usage, costs and the existing 20 USD/month budget there. Token counts also appear on model spans; monetary accounting stays in the gateway. Local Ollama requests can have zero monetary cost. Admin credentials remain in `infra/gateway.env` and are never passed to the Java agent or tools.
 
 ## Configuration
 
 `.env.example` contains sandbox and application settings. `ApplicationEnvironment` loads `.env` from the working directory (the project root for Gradle `run`), with process environment variables taking precedence. A missing file is allowed when settings are supplied entirely through the environment. `infra/gateway.env` belongs to Compose and LiteLLM only and is never loaded by Java. Never commit secrets or pass provider/admin keys to the Java agent or sandbox; the application needs a separate virtual gateway key.
 
-PostgreSQL also hosts the application's `burmalda` database. The one-shot `app-db-init` service creates it, its separate non-admin `burmalda` role and the `sessions`/`messages` tables using `infra/create-app-db.sql`. One session is active for the configured owner; messages have a per-session position, kind and complete JSON payload. Repeated startup preserves data and applies the password from `.env`. Java connects at `jdbc:postgresql://127.0.0.1:5432/burmalda`; the port is published only on localhost. `PostgresSessionStore` reads/appends history, and `DefaultSessionService` serializes calls to `AgentLoop`, saving a complete successful turn before returning its reply.
+PostgreSQL also hosts the application's `burmalda` database. The one-shot `app-db-init` service creates it, its separate non-admin `burmalda` role and the `sessions`/`messages`/`tasks` tables using `infra/create-app-db.sql`. One session is active for the configured owner; messages have a per-session position, kind and complete JSON payload. Repeated startup preserves data and applies the password from `.env`. Java connects at `jdbc:postgresql://127.0.0.1:5432/burmalda`; the port is published only on localhost. A completed turn, task status and reply are committed in one transaction before the live caller receives its answer.
 
 Models are configured in `infra/litellm.yml`: `main` and `fast` currently share `qwen2.5:7b`. `OLLAMA_API_BASE` in the gateway environment points to the external Ollama; `host.docker.internal` refers to the host from inside Docker. Ollama must listen on an address reachable from the containers. Sandbox limits are listed in `.env.example`; only the session folder is mounted at `/workspace`.
 
@@ -67,4 +103,4 @@ The gateway budget is 20 USD per calendar month (`max_budget: 20`, `budget_durat
 
 ## Status
 
-PLAT-01: isolated Bash/PowerShell execution, gateway authentication, native tool calling and monthly budget are verified. ENG-02 workspace tools are connected through the PLAT-02 PostgreSQL session service. Last backend integration checks: 86 Java tests and 3 Python tests passed with Docker and PostgreSQL enabled; two POSIX-only checks were skipped on Windows. CLI and Telegram are implemented; the live cross-channel Telegram demo remains pending local setup. The `embed` route belongs to memory integration. See `docs/backlog.md` and `docs/rubric-evidence.md`.
+PLAT-01: isolated Bash/PowerShell execution, gateway authentication, native tool calling and monthly budget are verified. ENG-02 workspace tools are connected through the PLAT-02 PostgreSQL session service. PLAT-03 includes the durable queue with database reconnection, reminders, JSON logs and Jaeger tracing. Latest `build`: 121 tests passed, 13 skipped with PostgreSQL checks enabled and Docker tests disabled; real Java trace export and storage after Jaeger recreation were verified earlier. CLI and Telegram are implemented; a live owner demo is separate from the automated fake-model/API checks. The `embed` route belongs to memory integration. See `docs/backlog.md` and `docs/rubric-evidence.md`.

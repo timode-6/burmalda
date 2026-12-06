@@ -13,14 +13,29 @@ import dev.burmalda.sandbox.DockerSandboxExecutor;
 import dev.burmalda.sandbox.SandboxConfig;
 import dev.burmalda.session.DefaultSessionService;
 import dev.burmalda.session.PostgresSessionStore;
+import dev.burmalda.session.PostgresTaskStore;
+import dev.burmalda.session.PostgresTelegramStore;
+import dev.burmalda.session.PostgresReminderStore;
+import dev.burmalda.reminder.Reminder;
+import dev.burmalda.reminder.ReminderService;
+import dev.burmalda.reminder.ReminderTools;
 import dev.burmalda.workspace.WorkspaceTools;
+import dev.burmalda.observability.Telemetry;
+import dev.burmalda.observability.EventLog;
+import dev.burmalda.observability.ObservedModelGateway;
+import dev.burmalda.observability.ObservedToolExecutor;
+import java.util.Map;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
+import java.time.Duration;
+import java.time.Clock;
+import java.time.ZoneId;
 import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
@@ -52,29 +67,37 @@ public final class Main {
             throw new IllegalArgumentException("Set BURMALDA_GATEWAY_KEY to an application virtual key");
         }
 
-        List<ToolDefinition> tools = List.of();
-        String instructions = "";
-        if (workspaceMode) {
-            tools = WorkspaceTools.TOOLS;
-            instructions = WorkspaceTools.GUIDANCE;
-        }
-
+        var tools = new ArrayList<ToolDefinition>(workspaceMode ? WorkspaceTools.TOOLS : List.of());
         if ("workspace-read".equals(mode)) {
-            tools = tools.stream().filter(tool -> READ_TOOLS.contains(tool.name())).toList();
+            tools.removeIf(tool -> !READ_TOOLS.contains(tool.name()));
         }
+        String instructions = workspaceMode ? WorkspaceTools.GUIDANCE : "";
 
         var executor = new DockerSandboxExecutor(SandboxConfig.fromEnvironment(), new WorkspaceTools());
-        var loop = new AgentLoop(LiteLlmGateway.fromEnvironment(), executor, workspaceMode ? 8 : 0);
         var store = PostgresSessionStore.fromEnvironment();
 
-        try (var service = new DefaultSessionService(store, loop, instructions, tools)) {
+        var pollInterval = Duration.ofMillis(Long.parseLong(environment.getOrDefault("BURMALDA_QUEUE_POLL_MS", "500")));
+        var telegramSettings = TelegramChannel.settingsFromEnvironment(environment);
+        var telemetry = Telemetry.fromEnvironment(environment);
+        var recipient = telegramSettings.map(settings -> new Reminder.Target(settings.botId(), settings.ownerId()));
+        var reminders = new ReminderService(new PostgresReminderStore(store, telemetry), recipient,
+                ZoneId.of(environment.getOrDefault("BURMALDA_TIMEZONE", "Europe/Minsk")), Clock.systemUTC(), pollInterval, telemetry);
+        var reminderTools = new ReminderTools(executor, reminders);
+        tools.addAll(reminderTools.definitions());
+        instructions += "\n" + ReminderTools.GUIDANCE;
+        var gateway = new ObservedModelGateway(LiteLlmGateway.fromEnvironment(), telemetry, environment.getOrDefault("BURMALDA_MAIN_MODEL", "main"));
+        var loop = new AgentLoop(gateway, new ObservedToolExecutor(reminderTools, telemetry), 8);
+        try (telemetry; reminders; var service = new DefaultSessionService(store, new PostgresTaskStore(store), loop, instructions, tools, pollInterval, telemetry)) {
+            telemetry.event(EventLog.Level.INFO, "application.started", Map.of());
+            reminders.start();
             if (args.length == promptStart) {
                 var input = new InputStreamReader(System.in, StandardCharsets.UTF_8);
                 var errors = new PrintWriter(new OutputStreamWriter(System.err, StandardCharsets.UTF_8), true);
-                var telegram = TelegramChannel.fromEnvironment(service, environment, errors);
+                var telegram = telegramSettings.map(settings ->
+                        new TelegramChannel(service, new PostgresTelegramStore(store, telemetry), settings, errors, telemetry));
                 telegram.ifPresent(TelegramChannel::start);
                 try {
-                    new CliChannel(service, input, output).run();
+                    new CliChannel(service, input, output, telemetry).run();
                 } finally {
                     telegram.ifPresent(TelegramChannel::close);
                 }

@@ -4,11 +4,16 @@ import dev.burmalda.contract.*;
 import java.io.IOException;
 import java.util.*;
 
-public record AgentLoop(ModelGateway gateway, SandboxExecutor executor, int maxToolRounds, ContextWindow context) {
-    public AgentLoop(ModelGateway gateway, SandboxExecutor executor, int maxToolRounds) {
+public record AgentLoop(
+        ModelGateway gateway,
+        ToolExecutor executor,
+        int maxToolRounds,
+        ContextWindow context
+) {
+    public AgentLoop(ModelGateway gateway, ToolExecutor executor, int maxToolRounds) {
         this(gateway, executor, maxToolRounds, ContextWindow.fromEnvironment());
     }
-
+    
     public AgentLoop {
         Objects.requireNonNull(gateway);
         Objects.requireNonNull(context);
