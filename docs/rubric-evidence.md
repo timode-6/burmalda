@@ -1,7 +1,21 @@
 # Module 1 rubric evidence
 Update status, test and demo links as each feature merges. PLAT-01 verified on 2026-12-05: 79 tests passed, two POSIX checks skipped on Windows with Docker Desktop. Later verification is recorded below.
 
-PLAT-02 offline verification on 2026-12-05: 84 tests passed, 14 skipped with Docker/database checks disabled and platform conditions applied. Eight Telegram tests cover owner authentication, configuration, commands, Unicode splitting, model errors, rate limits, permanent API errors, shared CLI history and shutdown. Live Telegram demonstration remains pending owner setup.
+## REL-01 release verification
+
+On 2026-12-06, both ENG-06 and PLAT-04 were present in release candidate `3f17bad`.
+On CachyOS, `infraUp` built the sandbox image and confirmed PostgreSQL, LiteLLM,
+and Jaeger were healthy. All three Python workspace tests passed. The clean
+Gradle build passed with `BURMALDA_DOCKER_TESTS=true` and `BURMALDA_DB_TESTS=true`.
+
+Solo rehearsal on 2026-12-06 at commit `3f17bad`. Telegram and CLI displayed
+the same active session UUID. The logs showed both channels submitting tasks
+to the shared queue. Telegram returned the requested phrase `blue tram 482`.
+The CLI subsequently returned a summary of older turns when asked for the
+previous reply. Exact cross-channel phrase recall failed in this live run.
+[Telegram screenshot — shared session and `blue tram 482` reply](evidence/rel-01-telegram.png) · [CLI screenshot — same session and unsuccessful phrase recall](evidence/rel-01-cli.png)
+
+PLAT-02 offline verification on 2026-12-05: 84 tests passed, 14 skipped with Docker/database checks disabled and platform conditions applied. Eight Telegram tests cover owner authentication, configuration, commands, Unicode splitting, model errors, rate limits, permanent API errors, shared CLI history and shutdown. The live Telegram rehearsal is recorded under REL-01 above.
 
 PLAT-03 queue, Telegram recovery and reminders verified on 2026-12-06: `clean build infraUp` passed with `BURMALDA_DB_TESTS=true` and Docker tests disabled (108 passed, 13 skipped). [Queue tests](../src/test/java/dev/burmalda/session/PostgresTaskStoreTest.java) cover atomic completion, recovery and deduplication. [Reminder persistence tests](../src/test/java/dev/burmalda/session/PostgresReminderStoreTest.java) cover overdue delivery, missed-repeat coalescing, cancellation/rollback and migration preserving existing delivery progress. [Schedule tests](../src/test/java/dev/burmalda/reminder/ReminderTest.java) cover daily/weekly times and DST; [native tool tests](../src/test/java/dev/burmalda/reminder/ReminderToolsTest.java) use a fake model and fixed clock. [Telegram tests](../src/test/java/dev/burmalda/channel/TelegramChannelTest.java) include cancellation during retry. No real Telegram messages or live model requests were used.
 
@@ -23,7 +37,7 @@ Review after ENG-05 integration (`4faf907`), 2026-12-06: the same PostgreSQL-ena
 | Gateway client and native tool calling | 5 | ENG-01 | [EngineTest](../src/test/java/dev/burmalda/engine/EngineTest.java) verifies native tool definitions and matching `tool_call_id` values in follow-up requests. In the live LiteLLM/Ollama demo, the agent called `edit_file` to save `marker-731.txt`. A fresh read-only run called `list_files` and `read_file` and returned `buongiorno`. |
 | MCP | 5 | ENG-05 | [Protocol tests](../src/test/java/dev/burmalda/mcp/McpTest.java) cover initialization, paginated tool discovery, stdio tool calls, timeouts, tool errors, and mismatched response IDs. The live agent run called GitHub’s MCP server successfully. |
 | Shell/OS, Linux and PowerShell 7+ | 5 | PLAT-01 | [Docker tests](../src/test/java/dev/burmalda/sandbox/DockerSandboxIntegrationTest.java): Bash and PowerShell 7 in Linux containers; native Windows/macOS scope remains open |
-| User interface | 5 | PLAT-02 | [CLI](../src/main/java/dev/burmalda/channel/CliChannel.java) and [Telegram](../src/main/java/dev/burmalda/channel/TelegramChannel.java): shared SessionService, project name, local commands and error handling; [CLI tests](../src/test/java/dev/burmalda/channel/CliChannelTest.java) and [Telegram fake-API tests](../src/test/java/dev/burmalda/channel/TelegramChannelTest.java). Live Telegram demo pending local setup. |
+| User interface | 5 | PLAT-02 | [CLI](../src/main/java/dev/burmalda/channel/CliChannel.java) and [Telegram](../src/main/java/dev/burmalda/channel/TelegramChannel.java): shared SessionService, project name, local commands and error handling; [CLI tests](../src/test/java/dev/burmalda/channel/CliChannelTest.java) and [Telegram fake-API tests](../src/test/java/dev/burmalda/channel/TelegramChannelTest.java). In the REL-01 rehearsal, both interfaces showed the same session UUID and Telegram delivered the requested reply. |
 | Context and compaction | 5 | ENG-03 | [ContextWindowTest](../src/test/java/dev/burmalda/engine/ContextWindowTest.java) verifies that long histories are summarized within budget and tool calls stay paired with their results. [SessionCompactionTest](../src/test/java/dev/burmalda/engine/SessionCompactionTest.java) verifies that the full transcript survives compaction across simulated Telegram and CLI turns using a fake gateway and an in-memory store. |
 | Gateway budgets, routing, logs | 4 | PLAT-01 | [LiteLLM config](../infra/litellm.yml): main/fast routing, authentication and tool-call round trip verified; three calls / 479 tokens persisted in DB; 20 USD/month budget and reset time confirmed through API |
 | Short and long-term vector memory | 4 | ENG-04, PLAT-02 | PostgreSQL stores conversation history and owner memories. In the live demo, `remember` embedded a fact through LiteLLM and `recall` retrieved it with the same UUID using pgvector. [PostgresMemoryTest](../src/test/java/dev/burmalda/session/PostgresMemoryTest.java) passed for cross-session recall, cosine ranking, duplicate saves, and deletion. |
